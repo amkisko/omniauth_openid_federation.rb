@@ -52,6 +52,7 @@ spec/omniauth_openid_federation/relying_party_key_store_spec.rb
 spec/omniauth_openid_federation/rodauth_integration_spec.rb
 spec/omniauth_openid_federation/secure_compare_spec.rb
 spec/omniauth_openid_federation/security_fuzzing_spec.rb
+spec/omniauth_openid_federation/served_jwks_spec.rb
 spec/omniauth_openid_federation/strategy/authorize_uri_spec.rb
 spec/omniauth_openid_federation/strategy/callback_phase_spec.rb
 spec/omniauth_openid_federation/strategy/client_jwk_signing_key_spec.rb
@@ -59,6 +60,7 @@ spec/omniauth_openid_federation/strategy/client_spec.rb
 spec/omniauth_openid_federation/strategy/decode_id_token_spec.rb
 spec/omniauth_openid_federation/strategy/fail_spec.rb
 spec/omniauth_openid_federation/strategy/id_token_claims_extra_spec.rb
+spec/omniauth_openid_federation/strategy/identity_binding_spec.rb
 spec/omniauth_openid_federation/strategy/reset_client_spec.rb
 spec/omniauth_openid_federation/strategy/resolve_endpoints_from_metadata_spec.rb
 spec/omniauth_openid_federation/strategy/resolve_jwks_for_validation_spec.rb
