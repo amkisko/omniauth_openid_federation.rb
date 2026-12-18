@@ -50,8 +50,8 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(200)
-          expect(headers["Content-Type"]).to eq("application/entity-statement+jwt")
-          expect(headers["Cache-Control"]).to eq("public, max-age=3600")
+          expect(headers["content-type"]).to eq("application/entity-statement+jwt")
+          expect(headers["cache-control"]).to eq("public, max-age=3600")
           expect(body.first).to be_a(String)
           expect(body.first.split(".").length).to eq(3) # JWT format
         end
@@ -66,50 +66,10 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
         json_body = JSON.parse(body.first)
         aggregate_failures do
           expect(status).to eq(200)
-          expect(headers["Content-Type"]).to eq("application/json")
-          expect(headers["Cache-Control"]).to eq("public, max-age=3600")
+          expect(headers["content-type"]).to eq("application/json")
+          expect(headers["cache-control"]).to eq("public, max-age=3600")
           expect(json_body).to have_key("keys")
           expect(json_body["keys"]).to be_an(Array)
-        end
-      end
-
-      context "with cache available" do
-        let(:cache_store) { {} }
-        let(:cache_adapter) do
-          double("CacheAdapter").tap do |adapter|
-            allow(adapter).to receive(:fetch) do |key, options = {}, &block|
-              if cache_store.key?(key)
-                cache_store[key]
-              else
-                value = block.call
-                cache_store[key] = value
-                value
-              end
-            end
-          end
-        end
-
-        before do
-          OmniauthOpenidFederation::CacheAdapter.adapter = cache_adapter
-        end
-
-        it "caches the JWKS JSON" do
-          env = Rack::MockRequest.env_for("/jwks.json")
-
-          # First call should fetch and cache
-          endpoint.call(env)
-          # Second call should use cache (no new fetch call)
-          call_count = 0
-          allow(cache_adapter).to receive(:fetch) do |*args, &block|
-            call_count += 1
-            cache_store[args[0]] ||= block.call
-          end
-
-          endpoint.call(env)
-          aggregate_failures do
-            expect(cache_store).not_to be_empty
-            expect(call_count).to eq(1) # Should only be called once (for cache lookup)
-          end
         end
       end
 
@@ -147,8 +107,8 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(200)
-          expect(headers["Content-Type"]).to eq("application/entity-statement+jwt")
-          expect(headers["Cache-Control"]).to eq("public, max-age=3600")
+          expect(headers["content-type"]).to eq("application/entity-statement+jwt")
+          expect(headers["cache-control"]).to eq("public, max-age=3600")
           expect(body.first).to eq(subordinate_statement)
         end
       end
@@ -160,7 +120,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
         json_body = JSON.parse(body.first)
         aggregate_failures do
           expect(status).to eq(400)
-          expect(headers["Content-Type"]).to eq("application/json")
+          expect(headers["content-type"]).to eq("application/json")
           expect(json_body["error"]).to eq("invalid_request")
           expect(json_body["error_description"]).to include("Missing required parameter: sub")
         end
@@ -168,7 +128,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
       it "returns 400 for invalid entity identifier" do
         env = Rack::MockRequest.env_for("/openid-federation/fetch?sub=not-a-valid-uri")
-        status, headers, body = endpoint.call(env)
+        status, _, body = endpoint.call(env)
 
         json_body = JSON.parse(body.first)
         aggregate_failures do
@@ -194,7 +154,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
       it "returns 400 when subject equals issuer" do
         env = Rack::MockRequest.env_for("/openid-federation/fetch?sub=#{CGI.escape(issuer)}")
-        status, headers, body = endpoint.call(env)
+        status, _, body = endpoint.call(env)
 
         json_body = JSON.parse(body.first)
         aggregate_failures do
@@ -210,7 +170,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
           .and_return(nil)
 
         env = Rack::MockRequest.env_for("/openid-federation/fetch?sub=#{CGI.escape(subordinate_entity_id)}")
-        status, headers, body = endpoint.call(env)
+        status, _, body = endpoint.call(env)
 
         json_body = JSON.parse(body.first)
         aggregate_failures do
@@ -242,7 +202,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(200)
-          expect(headers["Content-Type"]).to eq("application/entity-statement+jwt")
+          expect(headers["content-type"]).to eq("application/entity-statement+jwt")
           expect(body.first.split(".").length).to eq(3)
         end
       end
@@ -255,50 +215,10 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(200)
-          expect(headers["Content-Type"]).to eq("application/jwt")
-          expect(headers["Cache-Control"]).to eq("public, max-age=3600")
+          expect(headers["content-type"]).to eq("application/jwt")
+          expect(headers["cache-control"]).to eq("public, max-age=3600")
           expect(body.first).to be_a(String)
           expect(body.first.split(".").length).to eq(3) # JWT format
-        end
-      end
-
-      context "with cache available" do
-        let(:cache_store) { {} }
-        let(:cache_adapter) do
-          double("CacheAdapter").tap do |adapter|
-            allow(adapter).to receive(:fetch) do |key, options = {}, &block|
-              if cache_store.key?(key)
-                cache_store[key]
-              else
-                value = block.call
-                cache_store[key] = value
-                value
-              end
-            end
-          end
-        end
-
-        before do
-          OmniauthOpenidFederation::CacheAdapter.adapter = cache_adapter
-        end
-
-        it "caches the signed JWKS" do
-          env = Rack::MockRequest.env_for("/signed-jwks.json")
-
-          # First call should fetch and cache
-          endpoint.call(env)
-          # Second call should use cache (no new fetch call)
-          call_count = 0
-          allow(cache_adapter).to receive(:fetch) do |*args, &block|
-            call_count += 1
-            cache_store[args[0]] ||= block.call
-          end
-
-          endpoint.call(env)
-          aggregate_failures do
-            expect(cache_store).not_to be_empty
-            expect(call_count).to eq(1) # Should only be called once (for cache lookup)
-          end
         end
       end
 
@@ -326,7 +246,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(404)
-          expect(headers["Content-Type"]).to eq("text/plain")
+          expect(headers["content-type"]).to eq("text/plain")
           expect(body.first).to eq("Not Found")
         end
       end
@@ -345,7 +265,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(503)
-          expect(headers["Content-Type"]).to eq("text/plain")
+          expect(headers["content-type"]).to eq("text/plain")
           expect(body.first).to eq("Federation endpoint not configured")
         end
       end
@@ -356,7 +276,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
         aggregate_failures do
           expect(status).to eq(503)
-          expect(headers["Content-Type"]).to eq("text/plain")
+          expect(headers["content-type"]).to eq("text/plain")
           expect(body.first).to eq("Federation endpoint not configured")
         end
       end
@@ -364,8 +284,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
 
     context "with signature error" do
       before do
-        allow(OmniauthOpenidFederation::FederationEndpoint).to receive(:generate_signed_jwks)
-          .and_raise(OmniauthOpenidFederation::SignatureError.new("Signature failed"))
+        OmniauthOpenidFederation::FederationEndpoint.configuration.private_key = public_key
       end
 
       it "returns 500 Internal Server Error for signed-jwks endpoint" do
@@ -375,7 +294,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
         json_body = JSON.parse(body.first)
         aggregate_failures do
           expect(status).to eq(500)
-          expect(headers["Content-Type"]).to eq("application/json")
+          expect(headers["content-type"]).to eq("application/json")
           expect(json_body).to have_key("error")
           expect(json_body["error"]).to eq("Internal server error")
         end
@@ -395,7 +314,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
         json_body = JSON.parse(body.first)
         aggregate_failures do
           expect(status).to eq(500)
-          expect(headers["Content-Type"]).to eq("application/json")
+          expect(headers["content-type"]).to eq("application/json")
           expect(json_body).to have_key("error")
           expect(json_body["error"]).to eq("Internal server error")
         end

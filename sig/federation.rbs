@@ -149,6 +149,9 @@ module OmniauthOpenidFederation
 
     def self.configuration: () -> FederationEndpoint::Configuration
     def self.generate_entity_statement: () -> String
+    def self.statement_cache_control: () -> String
+    def self.served_jwks: () -> [String, Integer]
+    def self.served_signed_jwks: () -> [String, Integer]
     def self.generate_signed_jwks: () -> String
     def self.current_jwks: () -> Hash[String, untyped]
     def self.rack_app: () -> RackEndpoint

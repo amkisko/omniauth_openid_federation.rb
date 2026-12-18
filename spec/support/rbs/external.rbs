@@ -1,0 +1,20 @@
+# External names referenced by this gem, for local signature validation only.
+module ActiveSupport
+  class HashWithIndifferentAccess
+  end
+end
+
+module OmniAuth
+  class AuthHash
+  end
+
+  module Strategies
+    class OAuth2
+    end
+  end
+end
+
+module OAuth2
+  class Client
+  end
+end

@@ -24,15 +24,24 @@ module OmniauthOpenidFederation
     def initialize: () -> void
   end
 
-  class Error < StandardError; end
-  class ConfigurationError < Error; end
-  class SecurityError < Error; end
-  class NetworkError < Error; end
-  class ValidationError < Error; end
-  class DecryptionError < SecurityError; end
-  class EncryptionError < SecurityError; end
-  class SignatureError < SecurityError; end
-  class FetchError < NetworkError; end
+  class Error < StandardError
+  end
+  class ConfigurationError < Error
+  end
+  class SecurityError < Error
+  end
+  class NetworkError < Error
+  end
+  class ValidationError < Error
+  end
+  class DecryptionError < SecurityError
+  end
+  class EncryptionError < SecurityError
+  end
+  class SignatureError < SecurityError
+  end
+  class FetchError < NetworkError
+  end
   class KeyRelatedError < FetchError
     def key_related_error?: () -> bool
   end
@@ -54,7 +63,7 @@ module OmniauthOpenidFederation
   end
 
   module Utils
-    def self.to_indifferent_hash: (untyped hash) -> Hash[String, untyped] | ActiveSupport::HashWithIndifferentAccess
+    def self.to_indifferent_hash: (untyped hash) -> (Hash[String, untyped] | ActiveSupport::HashWithIndifferentAccess)
     def self.sanitize_path: (String? path) -> String
     def self.sanitize_uri: (String? uri) -> String
     def self.build_endpoint_url: (String | URI issuer_uri, String endpoint_path) -> String
@@ -150,7 +159,7 @@ module OmniauthOpenidFederation
   end
 
   class RackEndpoint
-    def call: (Hash[String, untyped] env) -> Array[Integer, Hash[String, String], Array[String]]
+    def call: (Hash[String, untyped] env) -> [Integer, Hash[String, String], Array[String]]
   end
 
   module TasksHelper
@@ -191,6 +200,7 @@ module OmniauthOpenidFederation
   end
 
   module Validators
+    def self.validate_public_jwks!: (untyped jwks) -> Hash[untyped, untyped]
     def self.validate_private_key!: (untyped private_key) -> void
     def self.normalize_hash: (untyped hash) -> Hash[Symbol, untyped]
   end

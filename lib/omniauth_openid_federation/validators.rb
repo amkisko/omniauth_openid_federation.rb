@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 # Input validation utilities for omniauth_openid_federation
 require_relative "constants"
 require_relative "configuration"
@@ -6,6 +8,26 @@ require_relative "key_resolver"
 
 module OmniauthOpenidFederation
   module Validators
+    PRIVATE_JWK_FIELDS = %w[d p q dp dq qi oth k].flat_map { |name| [name, name.to_sym] }.to_set.freeze
+
+    def self.validate_public_jwks!(jwks)
+      raise ConfigurationError, "Expected a public JWKS" unless jwks.is_a?(Hash)
+
+      keys = jwks[:keys] || jwks["keys"]
+      if !keys.is_a?(Array) || (jwks.key?("keys") && !keys.equal?(jwks["keys"]))
+        raise ConfigurationError, "Expected a single public key list"
+      end
+
+      keys.each do |key|
+        raise ConfigurationError, "Expected a public JWK" unless key.is_a?(Hash)
+
+        key.each_key do |field|
+          raise ConfigurationError, "JWKS must contain only public keys" if PRIVATE_JWK_FIELDS.include?(field)
+        end
+      end
+      jwks
+    end
+
     # Validate that a private key is present and valid
     #
     # @param private_key [OpenSSL::PKey::RSA, String, #call, nil]

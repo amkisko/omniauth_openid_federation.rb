@@ -1,4 +1,5 @@
 require "spec_helper"
+require "open3"
 
 RSpec.describe OmniauthOpenidFederation::Cache do
   describe ".key_for_jwks" do
@@ -24,6 +25,30 @@ RSpec.describe OmniauthOpenidFederation::Cache do
   end
 
   describe ".key_for_signed_jwks" do
+    it "generates the same key for reordered nested fields in standalone Ruby" do
+      script = <<~RUBY
+        require "omniauth_openid_federation"
+        cache = OmniauthOpenidFederation::Cache
+        uri = "https://example.com/keys"
+        puts cache.key_for_signed_jwks(uri, entity_jwks: {"keys" => [{"kty" => "RSA", "kid" => "a"}]})
+        puts cache.key_for_signed_jwks(uri, entity_jwks: {keys: [{kid: "a", kty: "RSA"}]})
+      RUBY
+      output, error, status = Open3.capture3(Gem.ruby, "-I", File.expand_path("../../lib", __dir__), "-e", script)
+
+      expect(status).to be_success, error
+      keys = output.lines(chomp: true)
+      expect(keys.size).to eq(2)
+      expect(keys.first).to eq(keys.last)
+    end
+
+    it "distinguishes false from null in key metadata" do
+      uri = "https://example.com/keys"
+      disabled = described_class.key_for_signed_jwks(uri, entity_jwks: {"keys" => [{"enabled" => false}]})
+      unspecified = described_class.key_for_signed_jwks(uri, entity_jwks: {"keys" => [{"enabled" => nil}]})
+
+      expect(disabled).not_to eq(unspecified)
+    end
+
     it "generates consistent cache key for signed JWKS URI" do
       uri = "https://example.com/.well-known/signed-jwks.json"
       key1 = described_class.key_for_signed_jwks(uri)

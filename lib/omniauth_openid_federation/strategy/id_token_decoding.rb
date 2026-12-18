@@ -118,14 +118,8 @@ module OmniauthOpenidFederation
             {algorithm: "RS256"}
           )
 
-          normalized_payload = decoded_payload.each_with_object({}) do |(k, v), h|
-            h[k.to_s] = v
-          end
-
-          OmniauthOpenidFederation::Logger.debug("[Strategy] Successfully decoded ID token. Claims: #{normalized_payload.keys.join(", ")}")
-
           required_claims = ["iss", "sub", "aud", "exp", "iat"]
-          payload_keys = normalized_payload.keys.map(&:to_s)
+          payload_keys = decoded_payload.keys
           missing_claims = required_claims - payload_keys
 
           if missing_claims.any?
@@ -139,14 +133,10 @@ module OmniauthOpenidFederation
             raise OmniauthOpenidFederation::ValidationError, error_msg
           end
 
-          validate_id_token_claims!(normalized_payload, normalized_options)
+          validate_id_token_claims!(decoded_payload, normalized_options)
           omniauth_rack_session&.delete("omniauth.nonce") if options.send_nonce
 
-          payload_with_symbols = normalized_payload.each_with_object({}) do |(k, v), h|
-            h[k.to_sym] = v
-          end
-
-          OmniauthOpenidFederation::IdToken.new(payload_with_symbols)
+          OmniauthOpenidFederation::IdToken.new(decoded_payload)
         rescue JWT::DecodeError, JWT::VerificationError => e
           error_msg = "Failed to decode or verify ID token signature: #{e.class} - #{e.message}"
           OmniauthOpenidFederation::Logger.error("[Strategy] #{error_msg}")
@@ -184,6 +174,14 @@ module OmniauthOpenidFederation
       end
 
       def validate_id_token_claims!(payload, normalized_options)
+        subject = payload["sub"]
+        unless subject.is_a?(String) && subject.ascii_only? && subject.bytesize.between?(1, 255)
+          raise OmniauthOpenidFederation::ValidationError, "Invalid ID token subject"
+        end
+        unless payload["iat"].is_a?(Numeric) && payload["exp"].is_a?(Numeric)
+          raise OmniauthOpenidFederation::ValidationError, "Invalid ID token timestamps"
+        end
+
         expected_issuer = expected_id_token_issuer(normalized_options)
         token_issuer = payload["iss"]
 
@@ -198,7 +196,10 @@ module OmniauthOpenidFederation
         end
 
         expected_client_id = expected_id_token_client_id(normalized_options)
-        token_audiences = Array(payload["aud"]).map(&:to_s)
+        token_audiences = Array(payload["aud"])
+        if token_audiences.empty? || !token_audiences.all?(String)
+          raise OmniauthOpenidFederation::ValidationError, "Invalid ID token audience"
+        end
 
         if OmniauthOpenidFederation::StringHelpers.present?(expected_client_id) &&
             !token_audiences.include?(expected_client_id.to_s)

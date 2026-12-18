@@ -9,7 +9,7 @@ module OmniauthOpenidFederation
     def self.present?(value)
       case value
       when String
-        !value.empty? && !value.strip.empty?
+        value.ascii_only? ? value.match?(/[^\s\x00]/) : !value.strip.empty?
       when NilClass
         false
       when Array, Hash

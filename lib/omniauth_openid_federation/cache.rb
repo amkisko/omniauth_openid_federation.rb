@@ -32,7 +32,7 @@ module OmniauthOpenidFederation
     def self.deep_sort_keys(value)
       case value
       when Hash
-        value.keys.map(&:to_s).sort.index_with { |key| deep_sort_keys(value[key] || value[key.to_sym]) }
+        value.keys.sort_by(&:to_s).to_h { |key| [key.to_s, deep_sort_keys(value[key])] }
       when Array
         value.map { |item| deep_sort_keys(item) }
       else

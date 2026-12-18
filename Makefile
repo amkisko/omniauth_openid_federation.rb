@@ -5,7 +5,7 @@ release:
 
 lint:
 	bundle exec rubocop
-	bundle exec rbs validate
+	bundle exec rbs -r uri -I spec/support/rbs -I sig validate
 
 audit:
 	bundle exec bundle audit check --update

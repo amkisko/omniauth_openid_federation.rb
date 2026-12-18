@@ -14,6 +14,11 @@ RSpec.describe OmniauthOpenidFederation::StringHelpers do
       expect(described_class.present?("   ")).to be false
     end
 
+    it "recognizes strip whitespace and preserves non-ASCII encodings" do
+      expect(described_class.present?("\0\t\r\n\v\f ")).to be false
+      expect(described_class.present?("name".encode("UTF-16LE"))).to be true
+    end
+
     it "returns false for nil" do
       expect(described_class.present?(nil)).to be false
     end

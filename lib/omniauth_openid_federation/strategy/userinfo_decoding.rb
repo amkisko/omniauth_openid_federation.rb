@@ -15,9 +15,9 @@ module OmniauthOpenidFederation
         id_sub = normalized_id["sub"]
         userinfo_sub = normalized_userinfo["sub"]
 
-        if OmniauthOpenidFederation::StringHelpers.blank?(userinfo_sub) ||
-            OmniauthOpenidFederation::StringHelpers.blank?(id_sub) ||
-            !OmniauthOpenidFederation::SecureCompare.secure_compare(userinfo_sub.to_s, id_sub.to_s)
+        unless userinfo_sub.is_a?(String) && id_sub.is_a?(String) &&
+            OmniauthOpenidFederation::StringHelpers.present?(id_sub) &&
+            OmniauthOpenidFederation::SecureCompare.secure_compare(userinfo_sub, id_sub)
           raise OmniauthOpenidFederation::ValidationError,
             "UserInfo sub must match ID token sub"
         end

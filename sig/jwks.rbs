@@ -1,6 +1,6 @@
 module OmniauthOpenidFederation
   module Jwks
-    module Fetch
+    class Fetch
       def self.run: (
         String jwks_uri,
         ?entity_statement_keys: untyped,
@@ -19,14 +19,13 @@ module OmniauthOpenidFederation
       def self.normalize_keys_array: (untyped keys) -> Hash[String, Array[Hash[String, untyped]]]
     end
 
-    module Decode
+    class Decode
       def self.run: (
         String encoded_jwt,
         String jwks_uri,
         ?retried: bool,
-        ?entity_statement_keys: untyped,
-        &Proc[Hash[String, untyped], untyped]
-      ) -> untyped
+        ?entity_statement_keys: untyped
+      ) ?{ (Hash[String, untyped]) -> untyped } -> untyped
 
       def self.jwt: (
         String encoded_jwt,

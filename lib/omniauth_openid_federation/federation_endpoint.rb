@@ -1,9 +1,12 @@
+# frozen_string_literal: true
+
 require_relative "federation/entity_statement_builder"
 require_relative "logger"
 require_relative "errors"
 require_relative "utils"
 require_relative "string_helpers"
 require_relative "time_helpers"
+require_relative "cache"
 require "jwt"
 require "base64"
 require "digest"
@@ -385,6 +388,13 @@ module OmniauthOpenidFederation
         @configuration ||= Configuration.new
       end
 
+      def statement_cache_control
+        lifetime = configuration.expiration_seconds || 86400
+        return "public, max-age=3600" if lifetime >= 3600
+
+        "public, max-age=#{[lifetime, 0].max}"
+      end
+
       def generate_entity_statement
         config = configuration
         validate_configuration(config)
@@ -406,40 +416,48 @@ module OmniauthOpenidFederation
       def generate_signed_jwks
         config = configuration
         validate_configuration(config)
+        sign_jwks(config, resolve_signed_jwks_payload(config), Time.now.to_i)
+      end
 
-        jwks_payload = resolve_signed_jwks_payload(config)
-
-        signing_kid = config.signed_jwks_signing_kid || config.kid || extract_kid_from_jwks(config.jwks)
-        expiration_seconds = config.signed_jwks_expiration_seconds || 86400
-
+      def served_signed_jwks
+        config = configuration
+        validate_configuration(config)
+        ttl = [config.jwks_cache_ttl || 3600, config.signed_jwks_expiration_seconds || 86400].min.clamp(0, 3600)
+        jwks = resolve_signed_jwks_payload(config)
         now = Time.now.to_i
-        payload = {
-          iss: config.issuer,
-          sub: config.subject || config.issuer,
-          iat: now,
-          exp: now + expiration_seconds,
-          jwks: jwks_payload
-        }
+        return [sign_jwks(config, jwks, now), ttl] unless ttl.positive? && CacheAdapter.available?
 
-        header = {
-          alg: "RS256",
-          typ: "JWT",
-          kid: signing_kid
-        }
-
-        begin
-          JWT.encode(payload, config.private_key, "RS256", header)
-        rescue => e
-          error_msg = "Failed to sign JWKS: #{e.class} - #{e.message}"
-          OmniauthOpenidFederation::Logger.error("[FederationEndpoint] #{error_msg}")
-          raise SignatureError, error_msg, e.backtrace
+        key = Cache.key_for_served_signed_jwks(config.issuer)
+        generated = false
+        jwt = CacheAdapter.fetch(key, expires_in: ttl) do
+          generated = true
+          sign_jwks(config, jwks, now)
         end
+        return [jwt, ttl] if generated
+
+        remaining = signed_jwks_remaining(jwt, config, jwks, now, ttl)
+        return [jwt, remaining] if remaining.positive?
+
+        jwt = sign_jwks(config, jwks, now)
+        CacheAdapter.write(key, jwt, expires_in: ttl)
+        [jwt, ttl]
+      end
+
+      def served_jwks
+        json = current_jwks.to_json
+        ttl = (configuration.jwks_cache_ttl || 3600).clamp(0, 3600)
+        if ttl.positive? && CacheAdapter.available?
+          key = Cache.key_for_served_jwks(configuration.issuer)
+          cached = CacheAdapter.fetch(key, expires_in: ttl) { json }
+          CacheAdapter.write(key, json, expires_in: ttl) unless cached == json
+        end
+        [json, ttl]
       end
 
       def current_jwks
         config = configuration
         validate_configuration(config)
-        resolve_current_jwks(config)
+        Validators.validate_public_jwks!(resolve_current_jwks(config))
       end
 
       # Get a Rack-compatible endpoint handler
@@ -665,6 +683,41 @@ module OmniauthOpenidFederation
 
       private
 
+      def signing_kid(config)
+        config.signed_jwks_signing_kid || config.kid || extract_kid_from_jwks(config.jwks)
+      end
+
+      def signed_jwks_remaining(jwt, config, jwks, now, ttl)
+        return 0 unless jwt.is_a?(String) && jwt.count(".") == 2
+
+        token = JWT::EncodedToken.new(jwt)
+        return 0 unless token.header.is_a?(Hash) && token.header["typ"] == "JWT" && token.header["kid"] == signing_kid(config)
+
+        token.verify_signature!(algorithm: "RS256", key: config.private_key)
+        # Validate exp together with the local cache lifetime below.
+        claims = token.unverified_payload
+        return 0 unless claims.is_a?(Hash) && claims["iss"] == config.issuer
+        return 0 unless claims["sub"] == (config.subject || config.issuer)
+        return 0 unless claims["jwks"].to_json == jwks.to_json
+        return 0 unless claims["iat"].is_a?(Integer) && claims["iat"] <= now && claims["exp"].is_a?(Integer)
+
+        [claims["iat"] + ttl, claims["exp"]].min - now
+      rescue JWT::DecodeError
+        0
+      end
+
+      def sign_jwks(config, jwks, now)
+        payload = {
+          iss: config.issuer, sub: config.subject || config.issuer,
+          iat: now, exp: now + (config.signed_jwks_expiration_seconds || 86400), jwks: jwks
+        }
+        JWT.encode(payload, config.private_key, "RS256", typ: "JWT", kid: signing_kid(config))
+      rescue => e
+        error_msg = "Failed to sign JWKS: #{e.class} - #{e.message}"
+        OmniauthOpenidFederation::Logger.error("[FederationEndpoint] #{error_msg}")
+        raise SignatureError, error_msg, e.backtrace
+      end
+
       def detect_entity_type(metadata)
         return :openid_relying_party if StringHelpers.blank?(metadata)
 
@@ -693,9 +746,9 @@ module OmniauthOpenidFederation
       end
 
       def resolve_signed_jwks_payload(config)
-        return config.signed_jwks_payload if config.signed_jwks_payload
-        return config.signed_jwks_payload_proc.call if config.signed_jwks_payload_proc
-        config.jwks # Fall back to entity statement JWKS
+        jwks = config.signed_jwks_payload
+        jwks ||= config.signed_jwks_payload_proc ? config.signed_jwks_payload_proc.call : config.jwks
+        Validators.validate_public_jwks!(jwks)
       end
 
       def extract_kid_from_jwks(jwks)

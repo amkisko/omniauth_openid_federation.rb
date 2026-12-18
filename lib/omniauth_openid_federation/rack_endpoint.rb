@@ -1,3 +1,5 @@
+# frozen_string_literal: true
+
 # Rack-compatible endpoint handler for federation endpoints
 # Provides framework-agnostic HTTP endpoint handling
 #
@@ -38,14 +40,11 @@ module OmniauthOpenidFederation
     # @param env [Hash] Rack environment
     # @return [Array] [status, headers, body] Rack response
     def call(env)
-      request = Rack::Request.new(env)
-      path = request.path_info
-
-      case path
+      case env["PATH_INFO"]
       when "/openid-federation"
         handle_entity_statement
       when "/openid-federation/fetch"
-        handle_fetch(request)
+        handle_fetch(Rack::Request.new(env))
       when "/jwks.json"
         handle_jwks
       when "/signed-jwks.json", "/signed-jwks.jwt", "/signed-jwks.jose"
@@ -73,8 +72,8 @@ module OmniauthOpenidFederation
       entity_statement = OmniauthOpenidFederation::FederationEndpoint.generate_entity_statement
 
       headers = {
-        "Content-Type" => Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT,
-        "Cache-Control" => "public, max-age=3600"
+        "content-type" => Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT,
+        "cache-control" => FederationEndpoint.statement_cache_control
       }
 
       [200, headers, [entity_statement]]
@@ -84,27 +83,14 @@ module OmniauthOpenidFederation
     #
     # @return [Array] Rack response
     def handle_jwks
-      config = OmniauthOpenidFederation::FederationEndpoint.configuration
-      jwks_to_serve = OmniauthOpenidFederation::FederationEndpoint.current_jwks
-
-      # Apply server-side caching if available
-      cache_key = OmniauthOpenidFederation::Cache.key_for_served_jwks(config.issuer)
-      cache_ttl = config.jwks_cache_ttl || 3600
-
-      jwks_json = if CacheAdapter.available?
-        CacheAdapter.fetch(cache_key, expires_in: cache_ttl) do
-          jwks_to_serve.to_json
-        end
-      else
-        jwks_to_serve.to_json
-      end
+      jwks_json, max_age = OmniauthOpenidFederation::FederationEndpoint.served_jwks
 
       headers = {
-        "Content-Type" => Constants::CONTENT_TYPE_JSON,
-        "Cache-Control" => "public, max-age=3600"
+        "content-type" => Constants::CONTENT_TYPE_JSON,
+        "cache-control" => "public, max-age=#{max_age}"
       }
 
-      [200, headers, [JSON.parse(jwks_json).to_json]]
+      [200, headers, [jwks_json]]
     end
 
     # Handle fetch endpoint (for Subordinate Statements)
@@ -144,8 +130,8 @@ module OmniauthOpenidFederation
       end
 
       headers = {
-        "Content-Type" => Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT,
-        "Cache-Control" => "public, max-age=3600"
+        "content-type" => Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT,
+        "cache-control" => FederationEndpoint.statement_cache_control
       }
 
       [200, headers, [subordinate_statement]]
@@ -155,24 +141,11 @@ module OmniauthOpenidFederation
     #
     # @return [Array] Rack response
     def handle_signed_jwks
-      config = OmniauthOpenidFederation::FederationEndpoint.configuration
-      signed_jwks_jwt = OmniauthOpenidFederation::FederationEndpoint.generate_signed_jwks
-
-      # Apply server-side caching if available
-      cache_key = OmniauthOpenidFederation::Cache.key_for_served_signed_jwks(config.issuer)
-      cache_ttl = config.jwks_cache_ttl || 3600
-
-      cached_jwt = if CacheAdapter.available?
-        CacheAdapter.fetch(cache_key, expires_in: cache_ttl) do
-          signed_jwks_jwt
-        end
-      else
-        signed_jwks_jwt
-      end
+      cached_jwt, max_age = OmniauthOpenidFederation::FederationEndpoint.served_signed_jwks
 
       headers = {
-        "Content-Type" => Constants::CONTENT_TYPE_JWT,
-        "Cache-Control" => "public, max-age=3600"
+        "content-type" => Constants::CONTENT_TYPE_JWT,
+        "cache-control" => "public, max-age=#{max_age}"
       }
 
       [200, headers, [cached_jwt]]
@@ -182,7 +155,7 @@ module OmniauthOpenidFederation
     #
     # @return [Array] Rack response
     def not_found
-      [404, {"Content-Type" => "text/plain"}, ["Not Found"]]
+      [404, {"content-type" => "text/plain"}, ["Not Found"]]
     end
 
     # Return error response
@@ -206,7 +179,7 @@ module OmniauthOpenidFederation
         end
       end
 
-      [status, {"Content-Type" => content_type}, [body]]
+      [status, {"content-type" => content_type}, [body]]
     end
   end
 end

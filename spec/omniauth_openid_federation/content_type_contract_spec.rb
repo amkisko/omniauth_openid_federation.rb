@@ -36,11 +36,20 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
     OmniauthOpenidFederation::FederationEndpoint.instance_variable_set(:@configuration, nil)
   end
 
+  it "serves Rack compliant headers on successful and failed requests" do
+    request = Rack::MockRequest.new(Rack::Lint.new(described_class.new))
+    expect(request.get("/openid-federation").status).to eq(200)
+    expect(request.get("/jwks.json").status).to eq(200)
+    expect(request.get("/signed-jwks.jwt").status).to eq(200)
+    expect(request.get("/openid-federation/fetch").status).to eq(400)
+    expect(request.get("/missing").status).to eq(404)
+  end
+
   it "serves entity-statement content type from RackEndpoint" do
     endpoint = OmniauthOpenidFederation::RackEndpoint.new
     status, headers, = endpoint.call(Rack::MockRequest.env_for("/openid-federation"))
     expect(status).to eq(200)
-    expect(headers["Content-Type"]).to eq(OmniauthOpenidFederation::Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT)
+    expect(headers["content-type"]).to eq(OmniauthOpenidFederation::Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT)
   end
 
   it "aliases signed-jwks.jwt and signed-jwks.jose to the signed JWKS handler" do
@@ -49,7 +58,7 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
       status, headers, body = endpoint.call(Rack::MockRequest.env_for(path))
       aggregate_failures do
         expect(status).to eq(200)
-        expect(headers["Content-Type"]).to eq(OmniauthOpenidFederation::Constants::CONTENT_TYPE_JWT)
+        expect(headers["content-type"]).to eq(OmniauthOpenidFederation::Constants::CONTENT_TYPE_JWT)
         expect(body.first.split(".").length).to eq(3)
       end
     end

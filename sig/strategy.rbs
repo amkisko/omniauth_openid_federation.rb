@@ -47,6 +47,15 @@ module OmniAuth
 end
 
 module OmniauthOpenidFederation
+  class IdToken
+    attr_reader raw_attributes: Hash[Symbol, untyped]
+  end
+
+  class OidcClient < ::OAuth2::Client
+    def identifier: () -> String?
+    def access_token!: (?Symbol client_auth_method) -> AccessToken
+  end
+
   class AccessToken
     def resource_request: () { () -> untyped } -> untyped
     def userinfo!: () -> untyped

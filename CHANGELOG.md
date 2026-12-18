@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 2.4.0 (2026-12-18)
+
+- Generate signed JWKS cache keys in standalone Ruby without loading ActiveSupport
+- Reject malformed ID token subjects, audiences and timestamps. Require the UserInfo subject to match the ID token as a string
+- Refuse to publish private or symmetric key fields in federation key sets
+- Refresh stale key sets after rotation and limit HTTP cache lifetimes for short-lived statements and signed key sets
+- Return lowercase response header names from the Rack endpoint for Rack 3 compatibility
 - Document host Ruby security patch floor 3.4.13+ or 4.0.10+ for Regexp and String case-conversion fixes; local toolchain pin is 4.0.10
 - Require OmniAuth `>= 2.3.1` and omniauth-oauth2 `>= 1.10.1` (host-header binding / CVE-2026-63183); document `OmniAuth.config.allowed_hosts` or `full_host` in README and Devise example
 - Refresh lockfiles for rack 3.2.8, addressable 2.9.2, activesupport security patches, rodauth `>= 2.50.0`, and sqlite3 2.10.2

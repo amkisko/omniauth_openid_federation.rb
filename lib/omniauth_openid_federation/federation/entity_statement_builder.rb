@@ -1,7 +1,10 @@
+# frozen_string_literal: true
+
 require "jwt"
 require "base64"
 require "openssl"
 require "time"
+require_relative "../validators"
 require_relative "../logger"
 require_relative "../errors"
 require_relative "../string_helpers"
@@ -85,7 +88,6 @@ module OmniauthOpenidFederation
 
         # Per OpenID Federation 1.0 Section 3.1: typ MUST be "entity-statement+jwt"
         header = {
-          alg: "RS256",
           typ: "entity-statement+jwt",
           kid: @kid
         }
@@ -108,6 +110,7 @@ module OmniauthOpenidFederation
         raise ConfigurationError, "JWKS is required" if StringHelpers.blank?(@jwks)
         raise ConfigurationError, "Metadata is required" if StringHelpers.blank?(@metadata)
         raise ConfigurationError, "JWKS must contain at least one key" if StringHelpers.blank?(@jwks["keys"])
+        Validators.validate_public_jwks!(@jwks)
         raise ConfigurationError, "Key ID (kid) is required" if StringHelpers.blank?(@kid)
       end
 

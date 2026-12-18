@@ -25,7 +25,7 @@ module OmniauthOpenidFederation
       entity_statement = OmniauthOpenidFederation::FederationEndpoint.generate_entity_statement
 
       response.headers["Content-Type"] = Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT
-      response.headers["Cache-Control"] = "public, max-age=3600"
+      response.headers["Cache-Control"] = FederationEndpoint.statement_cache_control
 
       render plain: entity_statement
     rescue OmniauthOpenidFederation::ConfigurationError => e
@@ -68,7 +68,7 @@ module OmniauthOpenidFederation
       end
 
       response.headers["Content-Type"] = Constants::CONTENT_TYPE_ENTITY_STATEMENT_JWT
-      response.headers["Cache-Control"] = "public, max-age=3600"
+      response.headers["Cache-Control"] = FederationEndpoint.statement_cache_control
 
       render plain: subordinate_statement
     rescue OmniauthOpenidFederation::ConfigurationError => e
@@ -80,24 +80,12 @@ module OmniauthOpenidFederation
     end
 
     def jwks
-      config = OmniauthOpenidFederation::FederationEndpoint.configuration
-      jwks_to_serve = OmniauthOpenidFederation::FederationEndpoint.current_jwks
-
-      cache_key = OmniauthOpenidFederation::Cache.key_for_served_jwks(config.issuer)
-      cache_ttl = config.jwks_cache_ttl || 3600
-
-      jwks_json = if OmniauthOpenidFederation::CacheAdapter.available?
-        OmniauthOpenidFederation::CacheAdapter.fetch(cache_key, expires_in: cache_ttl) do
-          jwks_to_serve.to_json
-        end
-      else
-        jwks_to_serve.to_json
-      end
+      jwks_json, max_age = OmniauthOpenidFederation::FederationEndpoint.served_jwks
 
       response.headers["Content-Type"] = Constants::CONTENT_TYPE_JSON
-      response.headers["Cache-Control"] = "public, max-age=3600"
+      response.headers["Cache-Control"] = "public, max-age=#{max_age}"
 
-      render json: JSON.parse(jwks_json)
+      render json: jwks_json
     rescue OmniauthOpenidFederation::ConfigurationError => e
       OmniauthOpenidFederation::Logger.error("[FederationController] Configuration error: #{e.message}")
       render json: {error: "Federation endpoint not configured"}, status: :service_unavailable
@@ -107,22 +95,10 @@ module OmniauthOpenidFederation
     end
 
     def signed_jwks
-      config = OmniauthOpenidFederation::FederationEndpoint.configuration
-      signed_jwks_jwt = OmniauthOpenidFederation::FederationEndpoint.generate_signed_jwks
-
-      cache_key = OmniauthOpenidFederation::Cache.key_for_served_signed_jwks(config.issuer)
-      cache_ttl = config.jwks_cache_ttl || 3600
-
-      cached_jwt = if OmniauthOpenidFederation::CacheAdapter.available?
-        OmniauthOpenidFederation::CacheAdapter.fetch(cache_key, expires_in: cache_ttl) do
-          signed_jwks_jwt
-        end
-      else
-        signed_jwks_jwt
-      end
+      cached_jwt, max_age = OmniauthOpenidFederation::FederationEndpoint.served_signed_jwks
 
       response.headers["Content-Type"] = Constants::CONTENT_TYPE_JWT
-      response.headers["Cache-Control"] = "public, max-age=3600"
+      response.headers["Cache-Control"] = "public, max-age=#{max_age}"
 
       render plain: cached_jwt
     rescue OmniauthOpenidFederation::ConfigurationError => e

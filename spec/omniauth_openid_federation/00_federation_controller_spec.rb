@@ -80,6 +80,19 @@ RSpec.describe OmniauthOpenidFederation::FederationController do
 
   # Print response body on test failures for faster debugging
 
+  it "limits response freshness to the configured key and statement lifetimes" do
+    config = OmniauthOpenidFederation::FederationEndpoint.configuration
+    config.expiration_seconds = 10
+    config.jwks_cache_ttl = 20
+    config.signed_jwks_expiration_seconds = 15
+    aggregate_failures do
+      {"openid-federation" => 10, "jwks.json" => 20, "signed-jwks.jwt" => 15}.each do |path, seconds|
+        get "/.well-known/#{path}"
+        expect(response.headers["Cache-Control"]).to include("max-age=#{seconds}")
+      end
+    end
+  end
+
   describe "GET #show" do
     # Covers: line 22 (generate_entity_statement), 26-27 (headers), 29 (render)
     it "returns entity statement JWT with correct headers" do
