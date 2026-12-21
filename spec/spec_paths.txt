@@ -91,6 +91,7 @@ spec/omniauth_openid_federation/utils_spec.rb
 spec/omniauth_openid_federation/validators_spec.rb
 spec/omniauth_openid_federation/version_spec.rb
 spec/omniauth_openid_federation_spec.rb
+spec/release_metrics_spec.rb
 spec/release_spec.rb
 spec/tasks/fetch_entity_statement_spec.rb
 spec/tasks/fetch_jwks_spec.rb
