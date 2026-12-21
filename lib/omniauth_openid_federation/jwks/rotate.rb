@@ -3,7 +3,6 @@ require_relative "../logger"
 require_relative "../errors"
 require_relative "../configuration"
 require_relative "../string_helpers"
-require_relative "../entity_statement_reader"
 require_relative "fetch"
 require_relative "../federation/entity_statement_helper"
 require_relative "../federation/signed_jwks"
@@ -87,34 +86,16 @@ module OmniauthOpenidFederation
             end
           end
 
-          # Try to use signed JWKS if entity statement is available
-          begin
-            parsed = Federation::EntityStatementHelper.parse_for_signed_jwks(validated_path)
-            if parsed && StringHelpers.present?(parsed[:signed_jwks_uri])
-              return Federation::SignedJWKS.fetch!(
-                parsed[:signed_jwks_uri],
-                parsed[:entity_jwks],
-                force_refresh: true
-              )
-            end
-          rescue SecurityError
-            raise
-          rescue
-            Logger.warn("[Jwks::Rotate] Failed to use signed JWKS, falling back to standard JWKS")
+          parsed = Federation::EntityStatementHelper.parse_for_signed_jwks(validated_path)
+          if parsed && StringHelpers.present?(parsed[:signed_jwks_uri])
+            return Federation::SignedJWKS.fetch!(
+              parsed[:signed_jwks_uri],
+              parsed[:entity_jwks],
+              force_refresh: true
+            )
           end
-
-          # Fallback to standard JWKS with entity statement keys
-          entity_statement_keys = EntityStatementReader.fetch_keys(
-            entity_statement_path: validated_path
-          )
-          return Fetch.run(
-            jwks_uri,
-            entity_statement_keys: entity_statement_keys,
-            force_refresh: true
-          )
         end
 
-        # Use standard JWKS
         Fetch.run(jwks_uri, force_refresh: true)
       end
     end

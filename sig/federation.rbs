@@ -97,6 +97,7 @@ module OmniauthOpenidFederation
 
       def initialize: (String signed_jwks_uri, untyped entity_jwks) -> void
       def fetch_and_validate: () -> Hash[String, untyped]
+      def fetch_with_expiry: () -> [Hash[String, untyped], Numeric?]
     end
 
     class TrustChainResolver
@@ -107,14 +108,14 @@ module OmniauthOpenidFederation
         ?timeout: Integer
       ) -> void
 
-      def resolve!: () -> Array[Hash[Symbol, untyped]]
+      def resolve!: () -> Array[EntityStatement]
     end
 
     class MetadataPolicyMerger
-      def initialize: (trust_chain: Array[Hash[Symbol, untyped]]) -> void
+      def initialize: (trust_chain: Array[EntityStatement | Hash[Symbol | String, untyped]]) -> void
       def merge_policies: () -> Hash[String, untyped]
-      def apply_policies: (Hash[String, untyped] entity_metadata) -> Hash[String, untyped]
-      def merge_and_apply: (Hash[String, untyped] entity_metadata) -> Hash[String, untyped]
+      def apply_policies: (Hash[Symbol | String, untyped] entity_metadata) -> Hash[Symbol | String, untyped]
+      def merge_and_apply: (Hash[Symbol | String, untyped] entity_metadata) -> Hash[Symbol | String, untyped]
     end
   end
 
@@ -210,4 +211,3 @@ module OmniauthOpenidFederation
     end
   end
 end
-

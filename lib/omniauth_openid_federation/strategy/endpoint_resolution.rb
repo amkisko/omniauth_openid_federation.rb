@@ -385,8 +385,8 @@ module OmniauthOpenidFederation
         trust_chain = resolver.resolve!
 
         leaf_statement = trust_chain.first
-        leaf_parsed = leaf_statement.is_a?(Hash) ? leaf_statement : leaf_statement.parse
-        leaf_metadata = extract_metadata_from_parsed(leaf_parsed)
+        leaf_parsed = leaf_statement.is_a?(Hash) ? leaf_statement : leaf_statement.decode_payload
+        leaf_metadata = leaf_parsed[:metadata] || leaf_parsed["metadata"] || {}
 
         merger = OmniauthOpenidFederation::Federation::MetadataPolicyMerger.new(trust_chain: trust_chain)
         effective_metadata = merger.merge_and_apply(leaf_metadata)
@@ -403,16 +403,6 @@ module OmniauthOpenidFederation
 
         OmniauthOpenidFederation::Logger.debug("[Strategy] Resolved endpoints from trust chain: #{resolved.keys.join(", ")}")
         resolved
-      end
-
-      def extract_metadata_from_parsed(parsed)
-        metadata = parsed[:metadata] || parsed["metadata"] || {}
-        # Ensure it's a hash with entity type keys
-        result = {}
-        metadata.each do |entity_type, entity_metadata|
-          result[entity_type.to_sym] = entity_metadata
-        end
-        result
       end
 
       def normalize_trust_anchors(trust_anchors)

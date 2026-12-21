@@ -7,8 +7,8 @@ module OmniauthOpenidFederation
     attr_accessor :verify_ssl
 
     # Cache TTL for JWKS in seconds
-    # @return [Integer, nil] Cache TTL in seconds, or nil for manual rotation (never expires)
-    #   - nil: Cache forever, manual rotation only (default)
+    # @return [Integer, nil] Local TTL in seconds. A signed expiry always limits reuse.
+    #   - nil: No additional local expiry (default)
     #   - positive integer: Cache expires after this many seconds
     attr_accessor :cache_ttl
 
@@ -93,7 +93,7 @@ module OmniauthOpenidFederation
 
     def initialize
       @verify_ssl = true # Default to secure
-      @cache_ttl = nil # Default: manual rotation (never expires)
+      @cache_ttl = nil
       @rotate_on_errors = false # Default: manual rotation only
       @http_timeout = 10
       @max_retries = 3

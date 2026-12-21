@@ -25,3 +25,27 @@ partition:
 reporting:
   merge_spec_quality: false
   merge_spec_quality_output: coverage/polyrun-spec-quality.json
+
+suites:
+  properties:
+    command: [bundle, exec, polyrun, --suite, properties, property, run, --seed, "42"]
+    quality:
+      property:
+        enabled: true
+        files: [spec/properties/metadata_policy.rb, spec/properties/rate_limiter.rb]
+        cases: 100
+    mutation:
+      enabled: true
+      workers: 2
+      operators: [operator]
+      subjects:
+        - OmniauthOpenidFederation::Federation::MetadataPolicyOperators#merge_operator
+        - OmniauthOpenidFederation::RateLimiter.allow?
+  provider_cache:
+    command: [bundle, exec, rspec, -Ilib, spec/omniauth_openid_federation/jwks/provider_cache_spec.rb]
+    mutation:
+      enabled: true
+      workers: 2
+      operators: [operator]
+      subjects:
+        - OmniauthOpenidFederation::Jwks::ProviderCache#fresh?

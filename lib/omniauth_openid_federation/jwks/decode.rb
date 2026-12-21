@@ -70,7 +70,7 @@ module OmniauthOpenidFederation
                 error_class: e.class.name,
                 reason: "kid_not_found"
               )
-              OmniauthOpenidFederation::Cache.delete_jwks(jwks_uri)
+              OmniauthOpenidFederation::Cache.delete_jwks(jwks_uri, entity_jwks: entity_statement_keys)
               run(encoded_jwt, jwks_uri, retried: true, entity_statement_keys: entity_statement_keys, &block)
             end
           elsif e.is_a?(JWT::VerificationError) || e.message.include?("verification") || e.message.include?("signature")
@@ -95,7 +95,7 @@ module OmniauthOpenidFederation
                 error_message: e.message,
                 error_class: e.class.name
               )
-              OmniauthOpenidFederation::Cache.delete_jwks(jwks_uri)
+              OmniauthOpenidFederation::Cache.delete_jwks(jwks_uri, entity_jwks: entity_statement_keys)
               run(encoded_jwt, jwks_uri, retried: true, entity_statement_keys: entity_statement_keys, &block)
             end
           else

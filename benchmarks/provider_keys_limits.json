@@ -1,0 +1,7 @@
+{
+  "scope_ns": 21000,
+  "normalize_ns": 9500,
+  "wall_ms": 56,
+  "cpu_ms": 56,
+  "allocated": 150000
+}

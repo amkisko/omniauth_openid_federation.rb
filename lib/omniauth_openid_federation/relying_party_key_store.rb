@@ -26,28 +26,6 @@ module OmniauthOpenidFederation
       Record.new(signing_key: signing_key, encryption_key: encryption_key)
     end
 
-    class FileStore < RelyingPartyKeyStore
-      def initialize(signing_path:, encryption_path: nil)
-        @signing_path = signing_path
-        @encryption_path = encryption_path || signing_path
-      end
-
-      def load
-        Record.new(
-          signing_key: OpenSSL::PKey::RSA.new(File.read(@signing_path)),
-          encryption_key: OpenSSL::PKey::RSA.new(File.read(@encryption_path))
-        )
-      end
-
-      def store(signing_key:, encryption_key:)
-        File.write(@signing_path, signing_key.to_pem)
-        File.chmod(0o600, @signing_path)
-        File.write(@encryption_path, encryption_key.to_pem)
-        File.chmod(0o600, @encryption_path)
-        Record.new(signing_key: signing_key, encryption_key: encryption_key)
-      end
-    end
-
     class EnvStore < RelyingPartyKeyStore
       def initialize(signing_env:, encryption_env: nil, base64: true)
         @signing_env = signing_env
@@ -81,42 +59,54 @@ module OmniauthOpenidFederation
     # callables, or a backend that already encrypts values at rest. Cipher choice
     # and key custody stay a host concern.
     class CacheStore < RelyingPartyKeyStore
-      SIGNING_SUFFIX = "signing_pem"
-      ENCRYPTION_SUFFIX = "encryption_pem"
-
-      # @param cache_key_prefix [String] shared prefix for signing and encryption entries
+      # @param cache_key_prefix [String] prefix for the signing and encryption pair
       # @param expires_in [Integer, nil] optional CacheAdapter TTL
       # @param encrypt [Proc, nil] transform PEM string before write (default: identity)
       # @param decrypt [Proc, nil] transform stored blob after read (default: identity)
       def initialize(cache_key_prefix:, expires_in: nil, encrypt: nil, decrypt: nil)
-        @prefix = cache_key_prefix
+        @key = "#{cache_key_prefix}:pair"
         @expires_in = expires_in
         @encrypt = encrypt || ->(pem) { pem }
         @decrypt = decrypt || ->(blob) { blob }
       end
 
       def load
-        signing_blob = CacheAdapter.read(key(SIGNING_SUFFIX))
-        encryption_blob = CacheAdapter.read(key(ENCRYPTION_SUFFIX))
-        raise ConfigurationError, "RP keys missing from cache (#{@prefix})" if signing_blob.nil? || encryption_blob.nil?
+        pair = CacheAdapter.read(@key)
+        unless pair.is_a?(Array) && pair.length == 2 && pair.all?
+          raise ConfigurationError, "RP key pair missing or incomplete in cache"
+        end
 
         Record.new(
-          signing_key: OpenSSL::PKey::RSA.new(@decrypt.call(signing_blob)),
-          encryption_key: OpenSSL::PKey::RSA.new(@decrypt.call(encryption_blob))
+          signing_key: OpenSSL::PKey::RSA.new(@decrypt.call(snapshot(pair.first))),
+          encryption_key: OpenSSL::PKey::RSA.new(@decrypt.call(snapshot(pair.last)))
         )
       end
 
       def store(signing_key:, encryption_key:)
-        CacheAdapter.write(key(SIGNING_SUFFIX), @encrypt.call(signing_key.to_pem), expires_in: @expires_in)
-        CacheAdapter.write(key(ENCRYPTION_SUFFIX), @encrypt.call(encryption_key.to_pem), expires_in: @expires_in)
+        signing = snapshot(@encrypt.call(signing_key.to_pem))
+        encryption = snapshot(@encrypt.call(encryption_key.to_pem))
+        raise ConfigurationError, "RP key transformation failed" unless signing && encryption
+
+        write([signing, encryption])
         Record.new(signing_key: signing_key, encryption_key: encryption_key)
       end
 
       private
 
-      def key(suffix)
-        "#{@prefix}:#{suffix}"
+      # Hooks may reuse their output buffer or decode in place.
+      def snapshot(blob)
+        blob.is_a?(String) ? blob.dup : blob
+      end
+
+      def write(pair)
+        result = CacheAdapter.write(@key, pair, expires_in: @expires_in)
+        return if result
+        return if result.nil? && CacheAdapter.read(@key) == pair
+
+        raise ConfigurationError, "Could not persist RP key pair"
       end
     end
   end
 end
+
+require_relative "relying_party_key_store/file_store"

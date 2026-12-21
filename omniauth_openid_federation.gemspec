@@ -26,15 +26,15 @@ Gem::Specification.new do |spec|
     "documentation_uri" => "https://rubydoc.info/gems/omniauth_openid_federation"
   }
 
-  spec.add_runtime_dependency "omniauth", "~> 2.3", ">= 2.3.1"
+  spec.add_runtime_dependency "omniauth", "~> 2.4", ">= 2.4.3"
   spec.add_runtime_dependency "omniauth-oauth2", "~> 1.8", ">= 1.10.1"
-  spec.add_runtime_dependency "oauth2", "~> 2.0"
-  spec.add_runtime_dependency "jwt", "~> 3.2"
+  spec.add_runtime_dependency "oauth2", "~> 2.1"
+  spec.add_runtime_dependency "jwt", "~> 3.3", ">= 3.3.1"
   spec.add_runtime_dependency "jwe", "~> 1.1"
   spec.add_runtime_dependency "http", "~> 6.0"
 
   spec.add_development_dependency "rspec", "~> 3.13"
-  spec.add_development_dependency "polyrun", ">= 2.2.9"
+  spec.add_development_dependency "polyrun", "~> 3.3"
   spec.add_development_dependency "prosopite", "~> 2.0"
   spec.add_development_dependency "webmock", "~> 3.26", ">= 3.26.2"
   spec.add_development_dependency "rake", "~> 13.3"

@@ -40,6 +40,19 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation, type: :strategy do
     expect(callback({aud: [client_id]}, userinfo: {sub: "42", name: "Ada"})).to eq([200, {}, ["42", "Ada"]])
   end
 
+  it "exchanges at most one code for a consumed session state", :aggregate_failures do
+    stub_identity_provider({}, nil)
+    strategy = build_decode_strategy(->(_) { [200, {}, []] },
+      fetch_userinfo: false, client_options: relative_path_client_options)
+    session = {"omniauth.state" => "pending"}
+    statuses = %w[other pending pending].map do |state|
+      path = "/auth/openid_federation/callback?state=#{state}&code=code"
+      strategy.call(Rack::MockRequest.env_for(path, "rack.session" => session)).first
+    end
+    expect(statuses).to eq([401, 200, 401])
+    expect(a_request(:post, provider_token_endpoint)).to have_been_made.once
+  end
+
   it "rejects a numeric UserInfo subject even when its decimal representation matches" do
     expect(callback(userinfo: {sub: 42, name: "Other"}).last).to eq(["UserInfo sub must match ID token sub"])
   end
@@ -60,6 +73,12 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation, type: :strategy do
 
   it "rejects a non-numeric issue time" do
     expect(callback({iat: "yesterday"}).last).to eq(["Invalid ID token timestamps"])
+  end
+
+  it "rejects a non-numeric not-before claim", :aggregate_failures do
+    status, _, body = callback({nbf: "tomorrow"})
+    expect(status).to eq(401)
+    expect(body).to eq(["Invalid ID token timestamps"])
   end
 
   it "rejects a string expiration time" do

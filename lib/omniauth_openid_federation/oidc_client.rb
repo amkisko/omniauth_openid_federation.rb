@@ -77,6 +77,7 @@ module OmniauthOpenidFederation
 
       oauth_token = auth_code.get_token(
         authorization_code,
+        client_id: identifier,
         redirect_uri: redirect_uri,
         client_assertion_type: CLIENT_ASSERTION_TYPE,
         client_assertion: build_client_assertion

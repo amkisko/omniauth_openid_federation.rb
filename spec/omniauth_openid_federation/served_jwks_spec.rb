@@ -79,6 +79,22 @@ RSpec.describe OmniauthOpenidFederation::RackEndpoint do
     expect(second["cache-control"]).to eq("public, max-age=30")
   end
 
+  [10, 40].each do |cache_seconds|
+    it "bounds freshness before and at the earlier deadline with TTL #{cache_seconds}", :aggregate_failures do
+      config.jwks_cache_ttl = cache_seconds
+      lifetime = [cache_seconds, config.signed_jwks_expiration_seconds].min
+      [0, lifetime - 1, lifetime].each do |elapsed|
+        allow(Time).to receive(:now).and_return(clock + elapsed)
+        response = request.get("/signed-jwks.json")
+        payload = JWT.decode(response.body, config.private_key.public_key, true, algorithm: "RS256").first
+        now = clock.to_i + elapsed
+        remaining = [payload.fetch("iat") + cache_seconds, payload.fetch("exp")].min - now
+        expect(remaining).to eq(lifetime - elapsed % lifetime)
+        expect(response["cache-control"]).to eq("public, max-age=#{remaining}")
+      end
+    end
+  end
+
   it "uses a replacement signer for the same issuer" do
     request.get("/signed-jwks.json")
     replacement = OpenSSL::PKey::RSA.new(2048)

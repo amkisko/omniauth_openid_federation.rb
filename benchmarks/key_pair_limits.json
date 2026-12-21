@@ -1,0 +1,7 @@
+{
+  "store_ns": 1360000,
+  "load_ns": 3300000,
+  "wall_ms": 675,
+  "cpu_ms": 670,
+  "allocated": 16000
+}

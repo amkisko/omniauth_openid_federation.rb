@@ -21,6 +21,7 @@ spec/omniauth_openid_federation/federation/entity_statement_parser_spec.rb
 spec/omniauth_openid_federation/federation/entity_statement_spec.rb
 spec/omniauth_openid_federation/federation/entity_statement_validator_spec.rb
 spec/omniauth_openid_federation/federation/federation_endpoint_spec.rb
+spec/omniauth_openid_federation/federation/metadata_policy_laws_spec.rb
 spec/omniauth_openid_federation/federation/metadata_policy_merger_spec.rb
 spec/omniauth_openid_federation/federation/signed_jwks_spec.rb
 spec/omniauth_openid_federation/federation/trust_chain_resolver_security_spec.rb
@@ -32,14 +33,19 @@ spec/omniauth_openid_federation/instrumentation_spec.rb
 spec/omniauth_openid_federation/integration_spec.rb
 spec/omniauth_openid_federation/jwe_spec.rb
 spec/omniauth_openid_federation/jwks/cache_spec.rb
+spec/omniauth_openid_federation/jwks/concurrent_writers_spec.rb
 spec/omniauth_openid_federation/jwks/decode_spec.rb
 spec/omniauth_openid_federation/jwks/fetch_spec.rb
 spec/omniauth_openid_federation/jwks/normalizer_spec.rb
+spec/omniauth_openid_federation/jwks/provider_cache_adapter_spec.rb
+spec/omniauth_openid_federation/jwks/provider_cache_spec.rb
+spec/omniauth_openid_federation/jwks/refresh_order_spec.rb
 spec/omniauth_openid_federation/jwks/rotate_spec.rb
 spec/omniauth_openid_federation/jwks/selector_spec.rb
 spec/omniauth_openid_federation/jws_spec.rb
 spec/omniauth_openid_federation/jwt_response_decoder_spec.rb
 spec/omniauth_openid_federation/key_extractor_spec.rb
+spec/omniauth_openid_federation/key_pair_commit_spec.rb
 spec/omniauth_openid_federation/key_resolver_spec.rb
 spec/omniauth_openid_federation/logger_spec.rb
 spec/omniauth_openid_federation/oidc_client_reloadable_key_spec.rb
@@ -65,6 +71,7 @@ spec/omniauth_openid_federation/strategy/reset_client_spec.rb
 spec/omniauth_openid_federation/strategy/resolve_endpoints_from_metadata_spec.rb
 spec/omniauth_openid_federation/strategy/resolve_jwks_for_validation_spec.rb
 spec/omniauth_openid_federation/strategy/strategy_spec.rb
+spec/omniauth_openid_federation/strategy/trust_chain_policy_spec.rb
 spec/omniauth_openid_federation/strategy/userinfo_sub_binding_spec.rb
 spec/omniauth_openid_federation/string_helpers_spec.rb
 spec/omniauth_openid_federation/tasks/tasks_helper_fetch_entity_statement_spec.rb

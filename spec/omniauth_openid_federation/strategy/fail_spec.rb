@@ -2,8 +2,6 @@ require "spec_helper"
 require "omniauth/test"
 require "rack"
 
-OmniAuth.config.test_mode = true
-
 RSpec.describe OmniAuth::Strategies::OpenIDFederation do
   let(:private_key) { OpenSSL::PKey::RSA.new(2048) }
   let(:public_key) { private_key.public_key }

@@ -1,6 +1,6 @@
 # Example: rotate RP signing/encryption keys and refresh served JWKS without restart.
 #
-# CacheStore writes PEM through CacheAdapter. Default is plaintext. For shared or
+# CacheStore writes one array through CacheAdapter. Default is plaintext. For shared or
 # durable caches, pass encrypt/decrypt callables (cipher and KMS stay host-owned):
 #
 #   store = OmniauthOpenidFederation::RelyingPartyKeyStore::CacheStore.new(
@@ -24,11 +24,12 @@
 #     }
 #   end
 #
-# Strategy client_options can use callables:
+# Capture one pair when building request-scoped strategy options.
 #
-#   client_options: {
-#     signing_key: -> { store.load.signing_key },
-#     encryption_key: -> { store.load.encryption_key }
+#   current = store.load
+#   client_options = {
+#     signing_key: current.signing_key,
+#     encryption_key: current.encryption_key
 #   }
 #
 # Invalidate served JWKS cache keys after rotation when CacheAdapter is enabled.

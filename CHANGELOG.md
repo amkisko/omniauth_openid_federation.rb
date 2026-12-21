@@ -1,6 +1,41 @@
 # CHANGELOG
 
-## Unreleased
+## 3.0.0 (2026-12-21)
+
+### Breaking changes
+
+- Store both relying party keys in one atomic `CacheStore` entry. Version 3 cannot read the separate entries written by 2.x
+- Reject distinct signing and encryption keys at the same `FileStore` path. When both roles share a path, `rotate` generates one key for both
+- Propagate signed JWKS refresh failures from `rotate_jwks` instead of falling back to the unsigned endpoint
+
+### Security fixes
+
+- Require `oauth2` >= 2.1.0, `jwt` >= 3.3.1 and `omniauth` >= 2.4.3 within their current major versions
+- Block token exchange redirects that change the scheme, host or port
+- Reject ID tokens with a non-numeric `nbf` claim
+- Isolate cached provider keys by URI, fetch mode and verification keys
+- Stop reusing signed provider keys at expiry even when `cache_ttl` is unset
+
+### Migration notes
+
+- If you use `CacheStore`, pause rotations and [restore the current pair under a fresh prefix](https://github.com/amkisko/omniauth_openid_federation.rb/blob/3.0.0/README.md#rotating-relying-party-keys). Verify both keys with one `load` before switching readers
+- If you use `FileStore`, stop 2.x readers and writers before switching. Use separate paths for distinct keys
+- If your token endpoint redirects to another origin, configure the final URL directly
+- If the provider advertises `signed_jwks_uri`, handle refresh failures in the job that calls `rotate_jwks`
+- If 2.x and 3.x workers share a provider cache, [choose a fresh custom `cache_key`](https://github.com/amkisko/omniauth_openid_federation.rb/blob/3.0.0/README.md#refreshing-provider-keys) for 3.x. Default keys change automatically
+- When invalidating a JWKS entry fetched with verification keys, pass the same keys as `entity_jwks:` to `Cache.delete_jwks`. This already applies to `Cache.delete_signed_jwks`
+
+### Bug fixes
+
+- Send `client_id` in the token request form when exchanging an authorization code with `private_key_jwt`
+- Raise `ConfigurationError` when `CacheStore` cannot confirm a key pair write
+- Recover interrupted signing and encryption key updates on the next local file store operation
+- Prevent late responses from restoring deleted provider keys or superseding a newer refresh
+- Coordinate provider key updates across Rails workers sharing a local file cache with directory locking
+- Try another authority hint when a trust path ends in a cycle or exceeds the configured length
+- Apply the immediate superior's metadata before checking all required provider fields, including those outside the endpoint list
+- Preserve requirements from every authority, filter lists to permitted values and reject conflicting policies or unsupported critical operators
+- Return an empty list for disjoint `subset_of` constraints. Continue to reject disjoint `one_of` constraints
 
 ## 2.4.0 (2026-12-18)
 

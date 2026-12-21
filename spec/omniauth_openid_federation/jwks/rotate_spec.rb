@@ -41,13 +41,10 @@ RSpec.describe OmniauthOpenidFederation::Jwks::Rotate do
           allow(OmniauthOpenidFederation::CacheAdapter).to receive(:available?).and_return(false)
 
           # Include kid in JWT header for signed JWKS
-          signed_jwks_header = {alg: "RS256", typ: "JWT", kid: jwk["kid"]}
+          signed_jwks_header = {alg: "RS256", typ: "JWT", kid: jwk[:kid]}
           signed_jwks_jwt = JWT.encode({jwks: {keys: [jwk]}}, private_key, "RS256", signed_jwks_header)
           stub_request(:get, "https://provider.example.com/.well-known/signed-jwks.json")
             .to_return(status: 200, body: signed_jwks_jwt, headers: {"Content-Type" => "application/jwt"})
-          # Stub fallback to standard JWKS (in case signed JWKS fails or is not used)
-          stub_request(:get, "https://provider.example.com/.well-known/jwks.json")
-            .to_return(status: 200, body: {keys: [jwk]}.to_json, headers: {"Content-Type" => "application/json"})
 
           # Use full path for validation
           result = described_class.run(jwks_uri, entity_statement_path: full_path)
@@ -89,13 +86,10 @@ RSpec.describe OmniauthOpenidFederation::Jwks::Rotate do
         allow(OmniauthOpenidFederation::CacheAdapter).to receive(:available?).and_return(false)
 
         # Include kid in JWT header for signed JWKS
-        signed_jwks_header = {alg: "RS256", typ: "JWT", kid: jwk["kid"]}
+        signed_jwks_header = {alg: "RS256", typ: "JWT", kid: jwk[:kid]}
         signed_jwks_jwt = JWT.encode({jwks: {keys: [jwk]}}, private_key, "RS256", signed_jwks_header)
         stub_request(:get, "https://provider.example.com/.well-known/signed-jwks.json")
           .to_return(status: 200, body: signed_jwks_jwt, headers: {"Content-Type" => "application/jwt"})
-        # Stub fallback to standard JWKS (in case signed JWKS fails)
-        stub_request(:get, "https://provider.example.com/.well-known/jwks.json")
-          .to_return(status: 200, body: {keys: [jwk]}.to_json, headers: {"Content-Type" => "application/json"})
 
         result = described_class.run(jwks_uri, entity_statement_path: entity_statement_path)
         aggregate_failures do
@@ -143,7 +137,7 @@ RSpec.describe OmniauthOpenidFederation::Jwks::Rotate do
         }.to raise_error(OmniauthOpenidFederation::SecurityError)
       end
 
-      it "handles general errors when using signed JWKS and falls back" do
+      it "propagates a failed advertised signed refresh without fetching plain keys" do
         entity_file = Tempfile.new(["entity", ".jwt"])
         entity_statement_path = entity_file.path
         entity_statement = {
@@ -165,19 +159,16 @@ RSpec.describe OmniauthOpenidFederation::Jwks::Rotate do
 
         # Make signed JWKS fetch fail
         stub_request(:get, "https://provider.example.com/.well-known/signed-jwks.json")
-          .to_raise(StandardError.new("Network error"))
+          .to_return(status: 200, body: "invalid")
 
         jwks = {keys: [jwk]}
         stub_request(:get, jwks_uri)
           .to_return(status: 200, body: jwks.to_json, headers: {"Content-Type" => "application/json"})
 
-        allow(OmniauthOpenidFederation::Logger).to receive(:warn).with(/Failed to use signed JWKS, falling back to standard JWKS/)
-        result = described_class.run(jwks_uri, entity_statement_path: entity_statement_path)
-        aggregate_failures do
-          expect(result).to be_a(Hash)
-          expect(result).to have_key(:keys)
-          expect(OmniauthOpenidFederation::Logger).to have_received(:warn).with(/Failed to use signed JWKS, falling back to standard JWKS/)
-        end
+        expect {
+          described_class.run(jwks_uri, entity_statement_path: entity_statement_path)
+        }.to raise_error(OmniauthOpenidFederation::ValidationError)
+        expect(a_request(:get, jwks_uri)).not_to have_been_made
       ensure
         entity_file.close!
       end

@@ -4,7 +4,7 @@ require_relative "../logger"
 require_relative "../errors"
 require_relative "../http_client"
 require_relative "../cache"
-require_relative "../cache_adapter"
+require_relative "provider_cache"
 require_relative "../utils"
 require_relative "../constants"
 require_relative "../rate_limiter"
@@ -18,9 +18,7 @@ require_relative "normalizer"
 # - Standard JWKS endpoint (jwks_uri) - Returns JSON directly
 # - Signed JWKS endpoint (signed_jwks_uri) - Returns a JWT containing JWKS, validated using entity statement keys
 #
-# Supports caching for performance (24 hour TTL by default) and handles both federation and standard OIDC scenarios.
-# According to RFC 7517 and OpenID Connect best practices, JWKS should be cached to reduce latency and avoid
-# unnecessary network requests. The cache TTL balances performance with key rotation needs.
+# Cache lifetime is bounded by the signed expiry and the configured TTL.
 #
 # Key rotation is handled automatically via retry logic in Jwks::Decode which clears the cache
 # on signature verification failures, allowing fresh keys to be fetched when providers rotate keys.
@@ -32,42 +30,23 @@ module OmniauthOpenidFederation
       # @param jwks_uri [String] The JWKS URI to fetch from
       # @param entity_statement_keys [Hash, Array, nil] Entity statement keys for validating signed JWKS
       # @param cache_ttl [Integer, nil] Cache TTL in seconds (default: from configuration)
-      #   - nil: Use configuration default (manual rotation if not set, or configured TTL)
+      #   - nil: Use configuration default. Signed expiry still applies.
       #   - positive integer: Cache expires after this many seconds
       # @param force_refresh [Boolean] Force refresh even if cached (default: false)
       # @return [Hash] JWKS hash with "keys" array
       # @raise [FetchError] If fetching fails
       def self.run(jwks_uri, entity_statement_keys: nil, cache_ttl: nil, force_refresh: false)
-        cache_key = OmniauthOpenidFederation::Cache.key_for_jwks(jwks_uri)
-        config = OmniauthOpenidFederation::Configuration.config
-        cache_ttl ||= config.cache_ttl
-        rotate_on_errors = config.rotate_on_errors
-
-        if CacheAdapter.available?
-          CacheAdapter.delete(cache_key) if force_refresh
-
-          fetch_from_cache(cache_key, cache_ttl: cache_ttl, rotate_on_errors: rotate_on_errors) do
-            fetch_jwks(jwks_uri, entity_statement_keys)
-          end
-        else
-          fetch_jwks(jwks_uri, entity_statement_keys)
+        scope = OmniauthOpenidFederation::Cache.key_for_jwks(jwks_uri, entity_jwks: entity_statement_keys)
+        ProviderCache.new(scope, cache_ttl: cache_ttl).fetch(force_refresh: force_refresh) do
+          fetch_with_expiry(jwks_uri, entity_statement_keys)
         end
       end
-
-      def self.fetch_from_cache(cache_key, cache_ttl:, rotate_on_errors:)
-        CacheAdapter.fetch(cache_key, expires_in: cache_ttl) { yield }
-      rescue KeyRelatedError => error
-        if rotate_on_errors
-          OmniauthOpenidFederation::Logger.warn("[Jwks::Fetch] Key-related error detected, rotating cache: #{error.message}")
-          CacheAdapter.delete(cache_key)
-          yield
-        else
-          raise
-        end
-      end
-      private_class_method :fetch_from_cache
 
       def self.fetch_jwks(jwks_uri, entity_statement_keys)
+        fetch_with_expiry(jwks_uri, entity_statement_keys).first
+      end
+
+      def self.fetch_with_expiry(jwks_uri, entity_statement_keys)
         # Rate limiting to prevent DoS
         unless RateLimiter.allow?(jwks_uri)
           raise FetchError, "Rate limit exceeded for JWKS fetching"
@@ -94,37 +73,15 @@ module OmniauthOpenidFederation
           end
         end
 
-        if entity_statement_keys
-          # Validate signed JWKS using entity statement keys
-          # If jwks_uri returns a JWT (signed JWKS), validate it
-          if Utils.valid_jwt_format?(response.body.to_s)
-            # It's a signed JWKS (JWT format)
-            jwks_jwt = response.body.to_s
-
-            # Convert entity statement keys to format expected by JWT gem
-            jwks_hash = Normalizer.to_jwks_hash(entity_statement_keys)
-
-            jwks_array = ::JWT.decode(
-              jwks_jwt,
-              nil,
-              true,
-              {algorithms: ["RS256"], jwks: jwks_hash}
-            )
-
-            # Extract JWKS from the decoded JWT payload
-            jwks_payload = jwks_array.first
-            Utils.to_indifferent_hash(jwks_payload)
-          else
-            # Standard JWKS JSON
-            json = response.parse(:json)
-            Utils.to_indifferent_hash(json)
-          end
+        if entity_statement_keys && Utils.valid_jwt_format?(response.body.to_s)
+          jwks = Normalizer.to_jwks_hash(entity_statement_keys)
+          payload, = ::JWT.decode(response.body.to_s, nil, true, {algorithms: ["RS256"], jwks: jwks})
+          ProviderCache.signed(payload)
         else
-          # Standard JWKS without validation
-          json = response.parse(:json)
-          Utils.to_indifferent_hash(json)
+          [ProviderCache.plain(response.parse(:json)), nil]
         end
       end
+      private_class_method :fetch_with_expiry
     end
   end
 end

@@ -9,7 +9,7 @@ require_relative "../errors"
 require_relative "../http_client"
 require_relative "../validators"
 require_relative "../cache"
-require_relative "../cache_adapter"
+require_relative "../jwks/provider_cache"
 require_relative "../utils"
 require_relative "../constants"
 require_relative "../rate_limiter"
@@ -32,7 +32,6 @@ require_relative "../jwks/normalizer"
 # - Fetches signed JWKS from the signed_jwks_uri endpoint
 # - Validates the signature using entity statement JWKS
 # - Caches the result for performance
-# - Handles errors gracefully with fallback to standard JWKS
 module OmniauthOpenidFederation
   module Federation
     # Signed JWKS implementation for OpenID Federation 1.0
@@ -53,64 +52,17 @@ module OmniauthOpenidFederation
       # @param entity_jwks [Hash, Array] Entity statement JWKS for validation
       # @param cache_key [String, nil] Custom cache key (default: auto-generated)
       # @param cache_ttl [Integer, nil] Cache TTL in seconds (default: from configuration)
-      #   - nil: Use configuration default (manual rotation if not set, or configured TTL)
+      #   - nil: Use configuration default. Signed expiry still applies.
       #   - positive integer: Cache expires after this many seconds
       # @param force_refresh [Boolean] Force refresh even if cached (default: false)
       # @return [Hash] The validated JWKS hash
       # @raise [FetchError] If fetching fails
       # @raise [ValidationError] If validation fails
       def self.fetch!(signed_jwks_uri, entity_jwks, cache_key: nil, cache_ttl: nil, force_refresh: false)
-        cache_key ||= OmniauthOpenidFederation::Cache.key_for_signed_jwks(
-          signed_jwks_uri,
-          entity_jwks: entity_jwks
-        )
-        config = OmniauthOpenidFederation::Configuration.config
-        cache_ttl ||= config.cache_ttl
-        rotate_on_errors = config.rotate_on_errors
-
-        # Use cache adapter if available, otherwise fetch directly
-        if CacheAdapter.available?
-          if force_refresh
-            # Force refresh: clear cache and fetch fresh
-            CacheAdapter.delete(cache_key)
-          end
-
-          if cache_ttl.nil?
-            # Manual rotation: cache forever, only rotate on errors if rotate_on_errors is enabled
-            begin
-              CacheAdapter.fetch(cache_key, expires_in: nil) do
-                new(signed_jwks_uri, entity_jwks).fetch_and_validate
-              end
-            rescue KeyRelatedError, KeyRelatedValidationError => e
-              # Rotate on key-related errors if configured
-              if rotate_on_errors
-                OmniauthOpenidFederation::Logger.warn("[SignedJWKS] Key-related error detected, rotating cache: #{e.message}")
-                CacheAdapter.delete(cache_key)
-                new(signed_jwks_uri, entity_jwks).fetch_and_validate
-              else
-                raise
-              end
-            end
-          else
-            # TTL-based cache: expires after cache_ttl seconds
-            # Rotate on errors if configured
-            begin
-              CacheAdapter.fetch(cache_key, expires_in: cache_ttl) do
-                new(signed_jwks_uri, entity_jwks).fetch_and_validate
-              end
-            rescue KeyRelatedError, KeyRelatedValidationError => e
-              # Rotate on key-related errors if configured
-              if rotate_on_errors
-                OmniauthOpenidFederation::Logger.warn("[SignedJWKS] Key-related error detected, rotating cache: #{e.message}")
-                CacheAdapter.delete(cache_key)
-                new(signed_jwks_uri, entity_jwks).fetch_and_validate
-              else
-                raise
-              end
-            end
-          end
-        else
-          new(signed_jwks_uri, entity_jwks).fetch_and_validate
+        scope = Cache.key_for_signed_jwks(signed_jwks_uri, entity_jwks: entity_jwks)
+        cache = Jwks::ProviderCache.new(scope, cache_key: cache_key, cache_ttl: cache_ttl)
+        cache.fetch(force_refresh: force_refresh) do
+          new(signed_jwks_uri, entity_jwks).fetch_with_expiry
         end
       end
 
@@ -129,6 +81,10 @@ module OmniauthOpenidFederation
       # @raise [FetchError] If fetching fails
       # @raise [ValidationError] If validation fails
       def fetch_and_validate
+        fetch_with_expiry.first
+      end
+
+      def fetch_with_expiry
         # Rate limiting to prevent DoS
         unless RateLimiter.allow?(@signed_jwks_uri)
           raise FetchError, "Rate limit exceeded for signed JWKS fetching"
@@ -178,24 +134,7 @@ module OmniauthOpenidFederation
           # The JWT payload can be in two formats:
           # 1. OpenID Federation format: { iss, sub, iat, exp, jwks: { keys: [...] } }
           # 2. Legacy format: { keys: [...] } (direct JWKS)
-          full_payload = decoded.first
-
-          # Check if payload has 'jwks' field (OpenID Federation format)
-          if full_payload.key?("jwks") || full_payload.key?(:jwks)
-            jwks_payload = full_payload["jwks"] || full_payload[:jwks]
-          elsif full_payload.key?("keys") || full_payload.key?(:keys)
-            # Legacy format: payload is the JWKS directly
-            jwks_payload = full_payload
-          else
-            error_msg = "Signed JWKS payload does not contain 'jwks' or 'keys' field"
-            OmniauthOpenidFederation::Logger.error("[SignedJWKS] #{error_msg}")
-            raise ValidationError, error_msg
-          end
-
-          OmniauthOpenidFederation::Logger.debug("[SignedJWKS] Successfully validated signed JWKS")
-
-          # Ensure it's a HashWithIndifferentAccess if available
-          Utils.to_indifferent_hash(jwks_payload)
+          Jwks::ProviderCache.signed(decoded.first)
         rescue JWT::VerificationError => e
           # More specific exception must be rescued first
           error_msg = "Signed JWKS signature validation failed: #{e.class} - #{e.message}"

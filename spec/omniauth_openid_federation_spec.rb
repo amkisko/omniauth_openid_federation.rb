@@ -44,31 +44,6 @@ RSpec.describe OmniauthOpenidFederation do
     end
 
     context "with entity statement" do
-      let(:entity_statement_path) { "spec/fixtures/entity_statement.jwt" }
-
-      before do
-        if defined?(Rails)
-          FileUtils.mkdir_p("spec/fixtures")
-          # Create minimal entity statement
-          header = Base64.urlsafe_encode64({alg: "RS256"}.to_json, padding: false)
-          payload = Base64.urlsafe_encode64({
-            iss: "https://provider.example.com",
-            sub: "https://provider.example.com",
-            jwks: {keys: []},
-            metadata: {
-              openid_provider: {
-                signed_jwks_uri: "https://provider.example.com/.well-known/signed-jwks.json"
-              }
-            }
-          }.to_json, padding: false)
-          File.write(entity_statement_path, "#{header}.#{payload}.signature")
-        end
-      end
-
-      after do
-        File.delete(entity_statement_path) if File.exist?(entity_statement_path)
-      end
-
       it "raises SecurityError for path traversal" do
         expect { described_class.rotate_jwks(jwks_uri, entity_statement_path: "../../../etc/passwd") }
           .to raise_error(OmniauthOpenidFederation::SecurityError)
@@ -133,7 +108,7 @@ RSpec.describe OmniauthOpenidFederation do
         end
       end
 
-      it "falls back to standard JWKS when signed JWKS fails" do
+      it "reports signed endpoint failure to the refresh job" do
         if defined?(Rails)
           # Create entity statement with signed_jwks_uri
           entity_file = Tempfile.new(["entity_statement", ".jwt"])
@@ -162,17 +137,10 @@ RSpec.describe OmniauthOpenidFederation do
             stub_request(:get, "https://provider.example.com/.well-known/signed-jwks.json")
               .to_return(status: 500)
 
-            allow(OmniauthOpenidFederation::Logger).to receive(:warn)
-
-            stub_request(:get, jwks_uri)
-              .to_return(status: 200, body: jwks_response.to_json, headers: {"Content-Type" => "application/json"})
-
-            result = described_class.rotate_jwks(jwks_uri, entity_statement_path: entity_statement_path)
-            aggregate_failures do
-              expect(OmniauthOpenidFederation::Logger).to have_received(:warn).with(/Failed to use signed JWKS/)
-              expect(result).to be_a(Hash)
-              expect(result["keys"]).to be_present
-            end
+            expect {
+              described_class.rotate_jwks(jwks_uri, entity_statement_path: entity_statement_path)
+            }.to raise_error(OmniauthOpenidFederation::FetchError, /500/)
+            expect(a_request(:get, jwks_uri)).not_to have_been_made
           ensure
             entity_file.close!
           end
@@ -189,7 +157,7 @@ RSpec.describe OmniauthOpenidFederation do
         end
       end
 
-      it "uses entity statement keys for standard JWKS fallback" do
+      it "uses standard JWKS in the absence of a signed endpoint" do
         if defined?(Rails)
           # Create entity statement without signed_jwks_uri
           entity_file = Tempfile.new(["entity_statement", ".jwt"])

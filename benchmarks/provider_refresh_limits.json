@@ -1,0 +1,7 @@
+{
+  "refresh_ns": 5600,
+  "hit_ns": 4500,
+  "wall_ms": 20,
+  "cpu_ms": 20,
+  "allocated": 87000
+}

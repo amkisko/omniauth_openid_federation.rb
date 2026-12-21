@@ -165,7 +165,7 @@ RSpec.describe OmniauthOpenidFederation::Federation::SignedJWKS do
           end
         end
 
-        it "caches forever and fetches once" do
+        it "reuses a valid response without a local TTL" do
           # Clear cache before test to ensure fresh fetch
           cache_key = OmniauthOpenidFederation::Cache.key_for_signed_jwks(signed_jwks_uri, entity_jwks: entity_jwks)
           cache_was_available = false
@@ -185,7 +185,6 @@ RSpec.describe OmniauthOpenidFederation::Federation::SignedJWKS do
           aggregate_failures do
             expect(WebMock).to have_requested(:get, signed_jwks_uri).once
             expect(result1).to eq(result2)
-            # With cache_ttl: nil, cache should be populated (caches forever)
             # Verify cache is populated (only if cache adapter was available)
             if cache_was_available
               cached_value = OmniauthOpenidFederation::CacheAdapter.read(cache_key)

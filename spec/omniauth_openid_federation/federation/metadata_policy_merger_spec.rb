@@ -11,28 +11,7 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
   end
 
   def create_statement_with_policy(iss:, sub:, metadata_policy:)
-    payload = {
-      iss: iss,
-      sub: sub,
-      iat: Time.now.to_i,
-      exp: Time.now.to_i + 3600,
-      metadata_policy: metadata_policy
-    }
-
-    private_key = OpenSSL::PKey::RSA.new(2048)
-    public_key = private_key.public_key
-    jwk = JWT::JWK.new(public_key)
-    header = {alg: "RS256", typ: "entity-statement+jwt", kid: jwk.export[:kid]}
-    jwt_string = JWT.encode(payload, private_key, "RS256", header)
-
-    statement = OmniauthOpenidFederation::Federation::EntityStatement.new(jwt_string)
-    allow(statement).to receive(:parse).and_return({
-      iss: iss,
-      sub: sub,
-      metadata_policy: metadata_policy,
-      is_subordinate_statement: (iss != sub)
-    })
-    statement
+    {iss: iss, sub: sub, metadata_policy: metadata_policy, is_subordinate_statement: iss != sub}
   end
 
   describe "#initialize" do
@@ -418,7 +397,7 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
       expect(effective[:openid_relying_party][:redirect_uris]).to eq(["https://allowed1.example.com/callback"])
     end
 
-    it "raises ValidationError when subset_of validation fails" do
+    it "filters a disjoint list before field-specific validation" do
       policy = {
         openid_relying_party: {
           redirect_uris: {
@@ -433,7 +412,7 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
         metadata_policy: policy
       )
 
-      metadata_invalid = {
+      metadata = {
         openid_relying_party: {
           redirect_uris: ["https://rp.example.com/callback", "https://disallowed.example.com/callback"]
         }
@@ -441,12 +420,7 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
 
       merger = described_class.new(trust_chain: [statement])
 
-      expect {
-        merger.apply_policies(metadata_invalid)
-      }.to raise_error(
-        OmniauthOpenidFederation::ValidationError,
-        /are not a subset of allowed values/
-      )
+      expect(merger.apply_policies(metadata).dig(:openid_relying_party, :redirect_uris)).to eq([])
     end
 
     it "validates superset_of operator" do
@@ -629,7 +603,6 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
     end
 
     it "preserves unknown operators in merged policies" do
-      # Test that unknown operators are preserved when merging policies
       policy = {
         openid_relying_party: {
           redirect_uris: {
@@ -659,21 +632,6 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
     end
 
     it "logs warning for unknown operators during merge" do
-      # Create two policies with the same parameter - merging will trigger the warning
-      # Policies are merged in reverse order (Trust Anchor first), so:
-      # 1. stmt2 (intermediate -> RP) is processed first, creates policy with unknown_operator
-      # 2. stmt1 (TA -> intermediate) is processed second, merges with stmt2's policy
-      # When stmt1 merges, it should encounter the unknown_operator from stmt2 and log a warning
-      # But actually, stmt1 has a different policy (add), so when it merges, it won't see unknown_operator
-      # We need stmt1 to also have unknown_operator so it merges with stmt2's unknown_operator
-      # OR we need stmt1 to have a known operator that merges with stmt2's unknown_operator
-
-      # Actually, the merge happens at the parameter level. Both policies have redirect_uris,
-      # so when stmt1 is processed, it should merge with stmt2's redirect_uris policy.
-      # But stmt1 has "add" and stmt2 has "unknown_operator", so they should merge.
-
-      # Let me try a different approach: have stmt1 with unknown_operator, and stmt2 with a known operator
-      # When stmt2 merges with stmt1, it should see the unknown_operator and log a warning
       policy1 = {
         openid_relying_party: {
           redirect_uris: {
@@ -690,20 +648,16 @@ RSpec.describe OmniauthOpenidFederation::Federation::MetadataPolicyMerger do
         }
       }
 
-      # stmt2 is processed first (immediate issuer), stmt1 is processed second (Trust Anchor)
       # When stmt1 merges with stmt2's policy, stmt1's unknown_operator should trigger the warning
       stmt1 = create_statement_with_policy(iss: "https://ta.example.com", sub: "https://intermediate.example.com", metadata_policy: policy1)
       stmt2 = create_statement_with_policy(iss: "https://intermediate.example.com", sub: "https://rp.example.com", metadata_policy: policy2)
 
       merger = described_class.new(trust_chain: [stmt1, stmt2])
 
-      # The warning is logged when merging policies in merge_parameter_policies
-      # Set up the expectation before calling merge_policies
       allow(OmniauthOpenidFederation::Logger).to receive(:warn)
 
       merger.merge_policies
 
-      # Verify the warning was called with the unknown operator message
       # The warning should be called when stmt1 (with unknown_operator) merges with stmt2's policy
       expect(OmniauthOpenidFederation::Logger).to have_received(:warn).with(/Unknown operator/)
     end

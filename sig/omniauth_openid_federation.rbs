@@ -50,10 +50,10 @@ module OmniauthOpenidFederation
   end
 
   module Cache
-    def self.key_for_jwks: (String jwks_uri) -> String
-    def self.key_for_signed_jwks: (String signed_jwks_uri) -> String
-    def self.delete_jwks: (String jwks_uri) -> void
-    def self.delete_signed_jwks: (String signed_jwks_uri) -> void
+    def self.key_for_jwks: (String jwks_uri, ?entity_jwks: untyped) -> String
+    def self.key_for_signed_jwks: (String signed_jwks_uri, ?entity_jwks: untyped) -> String
+    def self.delete_jwks: (String jwks_uri, ?entity_jwks: untyped) -> void
+    def self.delete_signed_jwks: (String signed_jwks_uri, ?entity_jwks: untyped) -> void
   end
 
   module Constants
@@ -250,10 +250,26 @@ module OmniauthOpenidFederation
   end
 
   class CacheAdapter
+    def self.adapter: () -> untyped
+    def self.adapter=: (untyped adapter) -> untyped
+    def self.reset!: () -> void
     def self.available?: () -> bool
-    def self.get: (String key) -> untyped
-    def self.set: (String key, untyped value, ?ttl: Integer) -> void
-    def self.delete: (String key) -> void
+    def self.fetch: (String key, ?expires_in: Numeric?) { () -> untyped } -> untyped
+    def self.read: (String key) -> untyped
+    def self.write: (String key, untyped value, ?expires_in: Numeric?) -> untyped
+    def self.delete: (String key) -> untyped
+    def self.clear: () -> untyped
+
+    class RailsCacheAdapter
+      def initialize: (untyped cache_store) -> void
+      def fetch: (String? key, ?expires_in: Numeric?) { () -> untyped } -> untyped
+      def read: (String key) -> untyped
+      def synchronize_jwks: [T] (?shared: bool) { (bool) -> T } -> T
+      def read_jwks_pair: (String result_key, String generation_key) -> [untyped, untyped]
+      def write: (String key, untyped value, ?expires_in: Numeric?) -> untyped
+      def delete: (String key) -> untyped
+      def clear: () -> untyped
+    end
   end
 
   module Jwks

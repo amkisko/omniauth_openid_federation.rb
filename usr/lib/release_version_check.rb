@@ -11,6 +11,11 @@ module ReleaseVersionCheck
 
   module_function
 
+  def confirm_release?(input: $stdin)
+    answer = input.gets&.chomp
+    !answer.nil? && (answer.empty? || answer.casecmp?("y"))
+  end
+
   def warn_if_already_released(version:, package_name:, registry: :rubygems)
     warnings = []
     existing_tags = existing_git_tags(version)

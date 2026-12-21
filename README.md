@@ -8,6 +8,8 @@ Design changes go through `rfcs/` (RFC 0001).
 
 ## Installation
 
+Upgrading from 2.x? Review [relying party key migration](#rotating-relying-party-keys) and [provider key refresh](#refreshing-provider-keys) before deploying 3.0. The new cache store cannot read separate signing and encryption entries.
+
 ```ruby
 # Gemfile
 gem "omniauth_openid_federation"
@@ -492,6 +494,26 @@ rake openid_federation:test_authentication_flow[
 - `allowed_acr_values` - When set, ID token `acr` must match one of the configured values
 - `require_entity_statement_fingerprint` - When true, fetching provider entity statements from URL or issuer requires `entity_statement_fingerprint`
 - `discovery` - Enable automatic endpoint discovery (default: true)
+
+## Refreshing provider keys
+
+When the provider advertises `signed_jwks_uri`, `rotate_jwks` reports a failed signed refresh to the caller. Handle the failure in the refresh job. The gem no longer retries that request against the unsigned endpoint. A signed key set expires at the earliest of its signed expiry and the writer's and reader's local TTLs. Setting `cache_ttl` to `nil` removes only the local limit.
+
+When provider key requests overlap, only the most recently registered refresh can supply keys for subsequent lookups. Each caller still receives its own validated response. Registration order describes requests at the cache. It does not establish which keys the provider published most recently. A failed newest request leaves a cache miss. Manual deletion through `Cache.delete_jwks` or `Cache.delete_signed_jwks` also invalidates pending responses. Reuse the same verification keys when deleting a scoped entry.
+
+Use a cache with coherent reads and atomic single-item writes across participating workers. The default protocol keeps one registration and one result per slot. When the two values disagree, the reader checks the pair once more. A persistent mismatch costs another fetch. A custom adapter can avoid that miss by implementing the [atomic conditional write contract](rfcs/0007-provider-key-refresh.md#overlapping-refreshes). All workers should use the same protocol. Change the cache namespace when migrating a shared cache with older workers. A custom `cache_key` is an opaque slot. Read provider keys through the fetchers.
+
+When the Rails adapter wraps a local ActiveSupport FileStore directly, workers coordinate through the cache directory. Use a private, stable directory on a filesystem that supports directory locks. Readers can run together. Updates for different providers sharing that directory take turns during the cache operations. The lock is released before provider requests. Concurrent misses can still start separate requests. If directory locking is unavailable, the adapter falls back to the two-slot checks. Avoid clearing the store or replacing its directory during refreshes.
+
+## Rotating relying party keys
+
+Use one `record = store.load` for both roles in a request. Separate calls can observe different rotations. The [rotation example](examples/relying_party_key_rotation.rb.example) shows how to use the same record for the published keys.
+
+`RelyingPartyKeyStore::FileStore` coordinates readers and writers through a lock on the signing directory. Give each pair stable paths in a trusted, private local directory that supports locking and rename. Stop legacy writers and readers before switching. Keep the hidden recovery files in place after an interruption. The next store operation can finish recovery and may need write access. Direct PEM reads bypass this protection. Recovery covers process exit and ordinary write failures. It does not guarantee persistence across power loss.
+
+`RelyingPartyKeyStore::CacheStore` now requires atomic replacement of a single array containing both transformed values. The default transform stores plaintext. Use a protected backend or supply `encrypt:` and `decrypt:` for shared caches.
+
+When upgrading from split cache entries, pause rotations, load the current pair from your authoritative key store and call `store.store(signing_key: signing_key, encryption_key: encryption_key)` under a fresh prefix. Verify both public keys with one `store.load` before switching readers. Retire the old entries after old processes stop. The new reader ignores split entries. Restore an evicted pair from the same authoritative source. After a lost write response, reload and compare the pair before retrying.
 
 ## Security
 

@@ -11,6 +11,110 @@ bundle exec appraisal rails8 -- bundle exec polyrun parallel-rspec --workers 5 -
 
 Optional wrapper (same command): **`bin/rspec_parallel`**. See **`polyrun.yml`** and this file.
 
+### Properties, invariants and mutations
+
+Run these checks from the project root using the main Gemfile. Both run in the CI quality job. `make test` also runs the properties.
+
+```sh
+make properties
+make mutate
+```
+
+`make properties` uses seed 42. The [metadata policy check](properties/metadata_policy.rb) runs two boundary examples and 100 generated cases with two to six authorities. It checks allowed scopes, additions, shared choices, fixed values, repeat application and input preservation. The [rate limit model](properties/rate_limiter.rb) runs 100 sequences of 25 steps. It checks the remaining quota after requests, rejections, clock advances and resets. The clock and cache are local to each sequence. This checks sequential behavior only.
+
+To reproduce a failure, take the property ID, seed and zero-based index from the JSON report. Use `--example-index` for an explicit example. Keep the original step count for a sequence. Run the metadata check alone to shrink failing inputs.
+
+```sh
+bundle exec polyrun --suite properties property replay --id metadata_policy --seed 42 --index 0
+bundle exec polyrun --suite properties property replay --id rate_window --seed 42 --index 0 --steps 25
+bundle exec polyrun --suite properties property run --id metadata_policy --seed 42 --cases 500 --shrink
+```
+
+`make mutate` changes one operator at a time in isolated copies. It checks policy merging and rate limiting against the properties, then checks provider cache freshness against the [provider cache specs](omniauth_openid_federation/jwks/provider_cache_spec.rb). A failed baseline, a surviving change or an incomplete run fails the target. Inspect `tmp/mutation-properties.json` and `tmp/mutation-provider-cache.json` locally or download the `polyrun-mutations` CI artifact. Review the selected methods in [polyrun.yml](../polyrun.yml) when changing these contracts.
+
+### Federation contracts
+
+The regular suite includes the [operator laws](omniauth_openid_federation/federation/metadata_policy_laws_spec.rb) and [signed graph cases](omniauth_openid_federation/strategy/trust_chain_policy_spec.rb). The first enumerates subsets of two strings. The second compares the resolver with explicit simple paths on every subgraph of six directed edges. WebMock supplies the statements. The callback cases share a session across sequential requests. The publication cases use a fixed clock.
+
+Run the focused checks from the checkout root.
+
+```sh
+bundle exec appraisal rails8 rspec spec/omniauth_openid_federation/federation/metadata_policy_laws_spec.rb spec/omniauth_openid_federation/federation/metadata_policy_merger_spec.rb spec/omniauth_openid_federation/strategy/trust_chain_policy_spec.rb spec/omniauth_openid_federation/strategy/identity_binding_spec.rb spec/omniauth_openid_federation/served_jwks_spec.rb
+```
+
+Run the local policy benchmark separately on an idle machine. It uses four subordinate statements and checks the effective metadata on every operation. Each run calibrates and warms up with 100 operations. Baseline uses 500 repetitions per sample. Stress, measure, propose and gate use 2,000. The default is five samples with a minimum of three.
+
+```sh
+ruby benchmarks/metadata_policy.rb
+SCENARIO=baseline ruby benchmarks/metadata_policy.rb
+SCENARIO=stress ruby benchmarks/metadata_policy.rb
+SCENARIO=gate ruby benchmarks/metadata_policy.rb
+```
+
+The gate compares medians with [local limits](../benchmarks/metadata_policy_limits.json) and exits nonzero on any miss. Stage values are per-sample p95 in nanoseconds. Wall and process CPU times are in milliseconds per batch. Allocations cover the batch. See the [pressure record](../docs/issues/20261219115702_federation-contract-pressure.md) for the reference machine, process peak memory and timing variability.
+
+Use `SCENARIO=propose SAMPLES=5 ruby benchmarks/metadata_policy.rb` to print medians times 1.15. Review the samples and repeat at least ten change and measurement cycles before editing the limits by hand. The benchmark never writes them.
+
+### Provider key reuse
+
+Run the [provider cache checks](omniauth_openid_federation/jwks/provider_cache_spec.rb) with an adapter that keeps references and ignores eviction. The clock moves across the minimum of the signed lifetime and both local TTLs. The 27 combinations use absent, four and eight second limits. The no-limit case checks a finite observation at 100 seconds.
+
+```sh
+bundle exec appraisal rails8 rspec spec/omniauth_openid_federation/jwks/provider_cache_spec.rb spec/omniauth_openid_federation/jwks/rotate_spec.rb spec/omniauth_openid_federation/relying_party_key_store_spec.rb spec/omniauth_openid_federation/cache_spec.rb spec/omniauth_openid_federation/jwks/normalizer_spec.rb
+ruby benchmarks/provider_keys.rb
+SCENARIO=baseline ruby benchmarks/provider_keys.rb
+SCENARIO=stress ruby benchmarks/provider_keys.rb
+SCENARIO=propose ruby benchmarks/provider_keys.rb
+SCENARIO=gate ruby benchmarks/provider_keys.rb
+```
+
+The [provider benchmark](../benchmarks/provider_keys.rb) times cache identity and verifier normalization on six synthetic keys. It checks the digest and fields every time. The shared meter uses the same calibration, sample sizes, units and proposal rules as the policy benchmark. The [provider limits](../benchmarks/provider_keys_limits.json) apply to an idle reference machine. See the [pressure record](../docs/issues/20261219120421_provider-key-lifecycle.md) for process peak memory, results and exclusions.
+
+### Overlapping provider refreshes
+
+The [request ordering cases](omniauth_openid_federation/jwks/refresh_order_spec.rb) pause simulated HTTP responses with fibers under a fixed clock. They enumerate all six completion orders of three cold reads. The [adapter cases](omniauth_openid_federation/jwks/provider_cache_adapter_spec.rb) also pause a cache write and use a separate process with a shared local Rails file cache where fork is available.
+
+```sh
+bundle exec appraisal rails8 rspec spec/omniauth_openid_federation/jwks/refresh_order_spec.rb spec/omniauth_openid_federation/jwks/provider_cache_adapter_spec.rb
+ruby benchmarks/provider_refresh.rb
+SCENARIO=baseline ruby benchmarks/provider_refresh.rb
+SCENARIO=stress ruby benchmarks/provider_refresh.rb
+SCENARIO=propose ruby benchmarks/provider_refresh.rb
+SCENARIO=gate ruby benchmarks/provider_refresh.rb
+```
+
+The [refresh probe](../benchmarks/provider_refresh.rb) alternates two four-key responses. Each operation forces one replacement and checks the next hit against the selected response. It uses a reference-preserving memory adapter with no HTTP or signature work. Use the same warmup, sample sizes, p95 units, median rule and ten-cycle minimum as the policy probe. See the [limits](../benchmarks/provider_refresh_limits.json) and [raw measurements](../docs/issues/20261219222612_provider-refresh-order.md) before adjusting any ceiling.
+
+### Shared provider file cache
+
+The [concurrent writer cases](omniauth_openid_federation/jwks/concurrent_writers_spec.rb) require fork and a local filesystem with directory locks. They pause real file operations over a socket pair and count simulated requests. The file probe separately measures the cost of a forced refresh followed by a hit. It uses one process, an empty temporary Rails FileStore and the same two responses as the memory probe.
+
+```sh
+POLYRUN_COVERAGE_DISABLE=1 bundle exec appraisal rails8 rspec spec/omniauth_openid_federation/jwks/concurrent_writers_spec.rb spec/omniauth_openid_federation/jwks/refresh_order_spec.rb spec/omniauth_openid_federation/jwks/provider_cache_adapter_spec.rb
+BUNDLE_GEMFILE=gemfiles/rails8.gemfile STORE=file bundle exec ruby benchmarks/provider_refresh.rb
+SCENARIO=baseline BUNDLE_GEMFILE=gemfiles/rails8.gemfile STORE=file bundle exec ruby benchmarks/provider_refresh.rb
+SCENARIO=stress BUNDLE_GEMFILE=gemfiles/rails8.gemfile STORE=file bundle exec ruby benchmarks/provider_refresh.rb
+SCENARIO=propose BUNDLE_GEMFILE=gemfiles/rails8.gemfile STORE=file bundle exec ruby benchmarks/provider_refresh.rb
+SCENARIO=gate BUNDLE_GEMFILE=gemfiles/rails8.gemfile STORE=file bundle exec ruby benchmarks/provider_refresh.rb
+```
+
+Calibration runs 100 operations. Baseline uses 20 and stress uses 80 operations per sample. Use the same sample minimum, median proposal, stage units and manual ten-cycle review as the memory probe. File bytes cover the two retained entries. See the [local limits](../benchmarks/provider_file_limits.json) and [measurements](../docs/issues/20261219224825_concurrent-provider-cache-writes.md) for process peak memory and timing variability.
+
+### Interrupted key rotation
+
+The [commit tests](omniauth_openid_federation/key_pair_commit_spec.rb) pause a writer, inject filesystem failures, interrupt a child process on either side of commit, and interleave adapter calls. Process exit cases require fork. Run the file benchmark on a local volume that supports directory locks. It alternates two ephemeral keys between roles, checks both after each read, and rejects leftover files at the end of each batch.
+
+```sh
+bundle exec appraisal rails8 rspec spec/omniauth_openid_federation/key_pair_commit_spec.rb spec/omniauth_openid_federation/relying_party_key_store_spec.rb
+ruby benchmarks/key_pair.rb
+SCENARIO=baseline ruby benchmarks/key_pair.rb
+SCENARIO=stress ruby benchmarks/key_pair.rb
+SCENARIO=propose ruby benchmarks/key_pair.rb
+SCENARIO=gate ruby benchmarks/key_pair.rb
+```
+
+The [file benchmark](../benchmarks/key_pair.rb) warms up with 100 operations. Baseline uses 40 store/load cycles per sample. Other measured scenarios use 160. It shares the stage calibration, units, five-sample median, minimum of three, 1.15 proposal factor and ten-cycle review rule above. Change the [reference limits](../benchmarks/key_pair_limits.json) only after reviewing the raw results. See the [pressure record](../docs/issues/20261219123548_key-pair-commit.md) for timing variability and process peak memory.
+
 ### Spec quality (Polyrun)
 
 Per-example coverage deltas, line churn, and correlated outliers (slow or empty examples):

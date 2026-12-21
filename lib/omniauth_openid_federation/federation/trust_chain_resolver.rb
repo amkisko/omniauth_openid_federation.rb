@@ -55,102 +55,75 @@ module OmniauthOpenidFederation
         @trust_anchors = normalize_trust_anchors(trust_anchors)
         @max_chain_length = max_chain_length
         @timeout = timeout
-        @resolved_statements = []
-        @visited_entities = Set.new
-        @entity_configurations = {}
       end
 
-      # Resolve the trust chain
-      #
-      # @return [Array<Hash>] Array of validated entity statements in order (Leaf to Trust Anchor)
-      # @raise [ValidationError] If trust chain resolution fails
-      # @raise [FetchError] If fetching entity statements fails
+      # Return the leaf configuration and successive subordinate statements in hint order.
       def resolve!
-        OmniauthOpenidFederation::Logger.debug("[TrustChainResolver] Starting trust chain resolution for: #{@leaf_entity_id}")
+        leaf = fetch_entity_configuration(@leaf_entity_id)
+        configurations = {@leaf_entity_id => leaf}
+        edges = {}
+        depths = {@leaf_entity_id => 1}
+        chain = [leaf]
+        stack = [[@leaf_entity_id, hints_for(leaf)]]
+        failure = "Could not resolve trust chain from #{@leaf_entity_id}: no valid authority found"
 
-        leaf_config = fetch_entity_configuration(@leaf_entity_id)
-        validate_entity_statement(leaf_config, nil)
-        @resolved_statements << leaf_config
-        @visited_entities.add(@leaf_entity_id)
+        until stack.empty?
+          subject, hints = stack.last
+          return chain if trust_anchor_for(subject)
 
-        current_entity_id = @leaf_entity_id
-        current_config = leaf_config
-
-        while current_config && !trust_anchor_for(current_entity_id)
-          authority_hints = extract_authority_hints(current_config)
-
-          if StringHelpers.blank?(authority_hints)
-            raise ValidationError, "Entity #{current_entity_id} has no authority_hints and is not a Trust Anchor"
+          if hints.empty? || chain.length >= @max_chain_length
+            failure = dead_end(subject, configurations.fetch(subject), hints, failure)
+            stack.pop
+            chain.pop
+            next
           end
 
-          found_next = false
-          authority_hints.each do |authority_id|
-            next if @visited_entities.include?(authority_id)
+          issuer = hints.pop
+          # A shorter prefix can reach the anchor within the remaining depth budget.
+          next if depths.fetch(issuer, Float::INFINITY) <= chain.length + 1
 
-            if @resolved_statements.length >= @max_chain_length
-              raise ValidationError, "Trust chain length exceeds maximum (#{@max_chain_length})"
-            end
+          edge = [issuer, subject]
+          statement = edges.fetch(edge) { edges[edge] = validated_edge(issuer, subject, configurations) }
+          next unless statement
 
-            begin
-              issuer_config = fetch_entity_configuration(authority_id)
-              validate_entity_statement(issuer_config, nil)
-
-              subordinate_statement = fetch_subordinate_statement(
-                issuer: authority_id,
-                subject: current_entity_id,
-                issuer_config: issuer_config
-              )
-
-              validate_entity_statement(
-                subordinate_statement,
-                issuer_config,
-                subject_config: current_config,
-                expected_issuer: authority_id,
-                expected_subject: current_entity_id
-              )
-
-              @resolved_statements << subordinate_statement
-              @visited_entities.add(authority_id)
-
-              current_entity_id = authority_id
-              current_config = issuer_config
-              found_next = true
-              break
-            rescue ValidationError, FetchError, SignatureError => e
-              @visited_entities.add(authority_id)
-              OmniauthOpenidFederation::Logger.warn("[TrustChainResolver] Failed to resolve via #{authority_id}: #{e.message}")
-              OmniauthOpenidFederation::Instrumentation.notify_trust_chain_validation_failed(
-                entity_id: current_entity_id,
-                trust_anchor: authority_id,
-                validation_step: "subordinate_statement_validation",
-                error_message: e.message,
-                error_class: e.class.name
-              )
-              next
-            end
-          end
-
-          unless found_next
-            raise ValidationError, "Could not resolve trust chain from #{current_entity_id}: no valid authority found"
-          end
+          chain << statement
+          depths[issuer] = chain.length
+          stack << [issuer, hints_for(configurations.fetch(issuer))]
         end
-
-        unless trust_anchor_for(current_entity_id)
-          error_msg = "Trust chain did not terminate at a configured Trust Anchor"
-          OmniauthOpenidFederation::Instrumentation.notify_trust_chain_validation_failed(
-            entity_id: @leaf_entity_id,
-            trust_anchor: current_entity_id,
-            validation_step: "trust_anchor_verification",
-            error_message: error_msg
-          )
-          raise ValidationError, error_msg
-        end
-
-        OmniauthOpenidFederation::Logger.debug("[TrustChainResolver] Trust chain resolved: #{@resolved_statements.length} statements")
-        @resolved_statements
+        raise ValidationError, failure
       end
 
       private
+
+      def dead_end(subject, configuration, hints, failure)
+        return "Trust chain length exceeds maximum (#{@max_chain_length})" if hints.any?
+        return failure if extract_authority_hints(configuration)
+
+        "Entity #{subject} has no authority_hints and is not a Trust Anchor"
+      end
+
+      def hints_for(configuration)
+        (extract_authority_hints(configuration) || []).reverse
+      end
+
+      def validated_edge(issuer, subject, configurations)
+        configurations[issuer] = fetch_entity_configuration(issuer) unless configurations.key?(issuer)
+        config = configurations[issuer]
+        return unless config
+
+        statement = fetch_subordinate_statement(issuer: issuer, subject: subject, issuer_config: config)
+        validate_entity_statement(statement, config, subject_config: configurations.fetch(subject),
+          expected_issuer: issuer, expected_subject: subject)
+        statement
+      rescue ValidationError, FetchError, SignatureError => error
+        configurations[issuer] = nil unless configurations.key?(issuer)
+        OmniauthOpenidFederation::Logger.warn("[TrustChainResolver] Failed to resolve via #{issuer}: #{error.message}")
+        OmniauthOpenidFederation::Instrumentation.notify_trust_chain_validation_failed(
+          entity_id: subject, trust_anchor: issuer, validation_step: "subordinate_statement_validation",
+          error_message: error.message, error_class: error.class.name
+        )
+        nil
+      end
 
       def normalize_trust_anchors(trust_anchors)
         trust_anchors.map do |ta|
@@ -162,15 +135,14 @@ module OmniauthOpenidFederation
       end
 
       def fetch_entity_configuration(entity_id)
-        return @entity_configurations[entity_id] if @entity_configurations.key?(entity_id)
-
         entity_statement_url = OmniauthOpenidFederation::Utils.build_entity_statement_url(entity_id)
         OmniauthOpenidFederation::Logger.debug("[TrustChainResolver] Fetching Entity Configuration from: #{entity_statement_url}")
 
         begin
           config = EntityStatement.fetch!(entity_statement_url, timeout: @timeout)
           assert_entity_configuration_ids!(config, entity_id)
-          @entity_configurations[entity_id] = config
+          validate_entity_statement(config, nil)
+          config
         rescue OmniauthOpenidFederation::NetworkError => e
           raise FetchError, "Failed to fetch entity configuration from #{entity_statement_url}: #{e.message}"
         end
@@ -266,12 +238,6 @@ module OmniauthOpenidFederation
 
       def trust_anchor_for(entity_id)
         @trust_anchors.find { |ta| ta[:entity_id] == entity_id }
-      end
-
-      def is_trust_anchor?(entity_config)
-        parsed = entity_config.parse
-        entity_id = entity_issuer(parsed)
-        !trust_anchor_for(entity_id).nil?
       end
     end
   end

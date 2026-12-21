@@ -144,6 +144,9 @@ module OmniauthOpenidFederation
     class RailsCacheAdapter
       def initialize(cache_store)
         @cache_store = cache_store
+        if defined?(ActiveSupport::Cache::FileStore) && cache_store.is_a?(ActiveSupport::Cache::FileStore)
+          @cache_path = cache_store.cache_path
+        end
       end
 
       def fetch(key, expires_in: nil, &block)
@@ -156,6 +159,37 @@ module OmniauthOpenidFederation
 
       def read(key)
         @cache_store.read(key)
+      end
+
+      def synchronize_jwks(shared: false)
+        return yield(false) unless @cache_path
+
+        # Directory locking serializes local publishers. Use a conditional adapter for high write volume.
+        begin
+          directory = open_cache_directory
+          locked = directory.flock(shared ? File::LOCK_SH : File::LOCK_EX)
+        rescue SystemCallError, NotImplementedError
+          locked = false
+        end
+        yield !!locked
+      ensure
+        directory&.close
+      end
+
+      def open_cache_directory
+        File.open(@cache_path)
+      rescue Errno::ENOENT
+        FileUtils.mkdir_p(@cache_path)
+        File.open(@cache_path)
+      end
+      private :open_cache_directory
+
+      def read_jwks_pair(result_key, generation_key)
+        return [read(result_key), read(generation_key)] unless @cache_store.respond_to?(:read_multi)
+
+        # FileStore reads can unlink expired files.
+        entries = synchronize_jwks(shared: true) { @cache_store.read_multi(result_key, generation_key) }
+        [entries[result_key], entries[generation_key]]
       end
 
       def write(key, value, expires_in: nil)

@@ -25,6 +25,13 @@ RSpec.describe OmniauthOpenidFederation::Cache do
   end
 
   describe ".key_for_signed_jwks" do
+    it "rejects ambiguous field names before selecting a verifier cache entry" do
+      keys = {"keys" => [{"kid" => "first"}], :keys => [{kid: "second"}]}
+      expect {
+        described_class.key_for_signed_jwks("https://keys.7c3e9a1b/set", entity_jwks: keys)
+      }.to raise_error(OmniauthOpenidFederation::ValidationError)
+    end
+
     it "generates the same key for reordered nested fields in standalone Ruby" do
       script = <<~RUBY
         require "omniauth_openid_federation"

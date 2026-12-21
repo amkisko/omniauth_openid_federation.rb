@@ -137,6 +137,8 @@ module OmniauthOpenidFederation
           omniauth_rack_session&.delete("omniauth.nonce") if options.send_nonce
 
           OmniauthOpenidFederation::IdToken.new(decoded_payload)
+        rescue JWT::InvalidPayload
+          raise OmniauthOpenidFederation::ValidationError, "Invalid ID token timestamps"
         rescue JWT::DecodeError, JWT::VerificationError => e
           error_msg = "Failed to decode or verify ID token signature: #{e.class} - #{e.message}"
           OmniauthOpenidFederation::Logger.error("[Strategy] #{error_msg}")

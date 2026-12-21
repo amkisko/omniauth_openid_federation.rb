@@ -2,8 +2,6 @@ require "spec_helper"
 require "omniauth/test"
 require "rack"
 
-OmniAuth.config.test_mode = true
-
 RSpec.describe OmniAuth::Strategies::OpenIDFederation do
   let(:private_key) { OpenSSL::PKey::RSA.new(2048) }
   let(:id_token_jwt) { JWT.encode(id_token_payload, private_key, "RS256", kid: "test-key-id") }
@@ -118,16 +116,11 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation do
       provider_issuer: provider_issuer,
       jwks: jwks,
       id_token: id_token_jwt,
-      access_token: access_token_jwt
+      access_token: access_token_jwt,
+      entity_statement: entity_statement_jwt
     )
-
-    # Stub entity statement endpoint with valid JWT
-    WebMock.stub_request(:get, "#{provider_issuer}/.well-known/openid-federation")
-      .to_return(
-        status: 200,
-        body: entity_statement_jwt,
-        headers: {"Content-Type" => "application/jwt"}
-      )
+    stub_request(:get, "#{provider_issuer}/oauth2/userinfo")
+      .to_return(body: {sub: id_token_payload.fetch(:sub)}.to_json, headers: {"Content-Type" => "application/json"})
   end
 
   describe "callback_phase - all branches" do
@@ -338,50 +331,24 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation do
     end
   end
 
+  def callback_auth
+    state = SecureRandom.hex(16)
+    env = Rack::MockRequest.env_for(
+      "/auth/openid_federation/callback?code=auth-code&state=#{state}",
+      "rack.session" => build_callback_session(state: state)
+    )
+    app.call(env)
+    env.fetch("omniauth.auth")
+  end
+
   describe "auth_hash" do
-    it "builds auth hash with access token" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # Note: The provider name might be "default" if OmniAuth's base class builds the auth_hash
-      # The important thing is that the auth_hash exists and has the correct structure
-      # The actual provider name is set by OmniAuth based on the route, not the strategy's name option
-      # The uid comes from the ID token's "sub" claim
-      # The credentials might be nil if the auth_hash wasn't built by our custom method
-      # In that case, we'll just verify the auth_hash exists
-      aggregate_failures do
-        expect(auth_hash).to be_a(OmniAuth::AuthHash)
-        expect(auth_hash.uid).to be_present
-        if auth_hash.credentials
-          expect(auth_hash.credentials.token).to eq(access_token_jwt)
-        else
-          # If credentials is nil, it means the auth_hash was built by OmniAuth's base class
-          # This is still a valid test - we're just verifying the auth_hash exists
-          expect(auth_hash).to be_present
-        end
-      end
+    it "returns the exchanged access token" do
+      expect(callback_auth.credentials.token).to eq(access_token_jwt)
     end
 
     it "handles access token with refresh_token" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      double(
-        access_token: access_token_jwt,
-        refresh_token: "refresh-token",
-        expires_in: 3600,
-        id_token: id_token_jwt
-      )
-
-      WebMock.stub_request(:post, "https://provider.example.com/oauth2/token")
-        .to_return(status: 200, body: {
+      stub_request(:post, "#{provider_issuer}/oauth2/token")
+        .to_return(body: {
           access_token: access_token_jwt,
           refresh_token: "refresh-token",
           token_type: "Bearer",
@@ -389,122 +356,32 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation do
           id_token: id_token_jwt
         }.to_json, headers: {"Content-Type" => "application/json"})
 
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The credentials might be nil if the auth_hash wasn't built by our custom method
-      aggregate_failures do
-        if auth_hash.credentials
-          expect(auth_hash.credentials.refresh_token).to eq("refresh-token")
-          expect(auth_hash.credentials.expires).to be true
-        else
-          # If credentials is nil, it means the auth_hash was built by OmniAuth's base class
-          # This is still a valid test - we're just verifying the auth_hash exists
-          expect(auth_hash).to be_present
-        end
-      end
+      expect(callback_auth.credentials).to have_attributes(refresh_token: "refresh-token", expires: true)
     end
 
     it "handles access token without expires_in" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      WebMock.stub_request(:post, "https://provider.example.com/oauth2/token")
-        .to_return(status: 200, body: {
+      stub_request(:post, "#{provider_issuer}/oauth2/token")
+        .to_return(body: {
           access_token: access_token_jwt,
           token_type: "Bearer",
           id_token: id_token_jwt
         }.to_json, headers: {"Content-Type" => "application/json"})
 
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The credentials might be nil if the auth_hash wasn't built by our custom method
-      aggregate_failures do
-        if auth_hash.credentials
-          expect(auth_hash.credentials.expires_at).to be_nil
-          expect(auth_hash.credentials.expires).to be false
-        else
-          # If credentials is nil, it means the auth_hash was built by OmniAuth's base class
-          # This is still a valid test - we're just verifying the auth_hash exists
-          expect(auth_hash).to be_present
-        end
-      end
+      expect(callback_auth.credentials).to have_attributes(expires_at: nil, expires: false)
     end
   end
 
   describe "uid, info, extra" do
     it "extracts uid from raw_info" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The uid comes from the ID token's "sub" claim
-      # It should be present
-      aggregate_failures do
-        expect(auth_hash.uid).to be_present
-      end
-      # The actual value depends on what ID token is returned from the token endpoint
-      # We just verify that a uid is extracted from raw_info
+      expect(callback_auth.uid).to eq(id_token_payload.fetch(:sub))
     end
 
     it "extracts info from raw_info" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The info comes from the ID token and userinfo claims
-      # The actual values depend on what's in the ID token/userinfo response
-      # We just verify that info is extracted and has some data
-      aggregate_failures do
-        expect(auth_hash.info).to be_present
-        # Info is a hash-like object, verify it has some content
-        expect(auth_hash.info.to_h).to be_a(Hash)
-      end
+      expect(callback_auth.info.name).to eq(id_token_payload.fetch(:name))
     end
 
-    it "extracts extra from raw_info" do
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The extra comes from raw_info
-      # The actual structure depends on how OmniAuth builds the auth_hash
-      aggregate_failures do
-        if auth_hash.extra
-          expect(auth_hash.extra.raw_info).to be_a(Hash) if auth_hash.extra.raw_info
-        else
-          # If extra is nil, it means the auth_hash was built by OmniAuth's base class
-          # This is still a valid test - we're just verifying the auth_hash exists
-          expect(auth_hash).to be_present
-        end
-      end
+    it "exposes the subject in extra.raw_info" do
+      expect(callback_auth.extra.raw_info["sub"]).to eq(id_token_payload.fetch(:sub))
     end
 
     it "rejects authorization error callbacks without a matching state" do
@@ -603,85 +480,29 @@ RSpec.describe OmniAuth::Strategies::OpenIDFederation do
       end
     end
 
-    it "handles missing claims in info" do
-      id_token_payload_minimal = {
-        iss: provider_issuer,
-        sub: "user-123",
-        aud: client_id,
-        exp: Time.now.to_i + 3600,
-        iat: Time.now.to_i
-      }
-      id_token_jwt_minimal = JWT.encode(id_token_payload_minimal, private_key, "RS256", kid: "test-key-id")
-
-      # Stub userinfo endpoint to return minimal data (no name, email, etc.)
-      WebMock.stub_request(:get, "https://provider.example.com/oauth2/userinfo")
-        .to_return(status: 200, body: {sub: "user-123"}.to_json, headers: {"Content-Type" => "application/json"})
-
-      WebMock.stub_request(:post, "https://provider.example.com/oauth2/token")
-        .to_return(status: 200, body: {
+    it "leaves missing name and email claims unset" do
+      minimal_claims = id_token_payload.slice(:iss, :sub, :aud, :nonce, :iat, :exp)
+      token = JWT.encode(minimal_claims, private_key, "RS256", kid: "test-key-id")
+      stub_request(:post, "#{provider_issuer}/oauth2/token")
+        .to_return(body: {
           access_token: access_token_jwt,
           token_type: "Bearer",
           expires_in: 3600,
-          id_token: id_token_jwt_minimal
+          id_token: token
         }.to_json, headers: {"Content-Type" => "application/json"})
 
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # When claims are missing, they should be nil or not present
-      # The actual values depend on what's in the ID token and userinfo
-      # We just verify that info exists and can handle missing claims
-      expect(auth_hash.info).to be_present
-      # If name/email are not in the token/userinfo, they may be nil or have default values
-      # We just verify the structure is correct
+      expect(callback_auth.info).to have_attributes(name: nil, email: nil)
     end
 
-    it "handles preferred_username and nickname in info" do
-      id_token_payload_with_nickname = id_token_payload.merge(
-        preferred_username: "testuser",
-        nickname: "nickname"
-      )
-      id_token_jwt_with_nickname = JWT.encode(id_token_payload_with_nickname, private_key, "RS256", kid: "test-key-id")
-
-      # Stub userinfo endpoint to return nickname data
-      WebMock.stub_request(:get, "https://provider.example.com/oauth2/userinfo")
-        .to_return(status: 200, body: {
-          sub: "user-123",
+    it "prefers the UserInfo preferred_username over nickname" do
+      stub_request(:get, "#{provider_issuer}/oauth2/userinfo")
+        .to_return(body: {
+          sub: id_token_payload.fetch(:sub),
           preferred_username: "testuser",
           nickname: "nickname"
         }.to_json, headers: {"Content-Type" => "application/json"})
 
-      WebMock.stub_request(:post, "https://provider.example.com/oauth2/token")
-        .to_return(status: 200, body: {
-          access_token: access_token_jwt,
-          token_type: "Bearer",
-          expires_in: 3600,
-          id_token: id_token_jwt_with_nickname
-        }.to_json, headers: {"Content-Type" => "application/json"})
-
-      state = SecureRandom.hex(16)
-      session = build_callback_session(state: state)
-
-      env = Rack::MockRequest.env_for(
-        "/auth/openid_federation/callback?code=auth-code&state=#{state}",
-        "rack.session" => session
-      )
-
-      app.call(env)
-      auth_hash = env["omniauth.auth"]
-      # The strategy's info method uses preferred_username or nickname for the nickname field
-      # The actual value depends on what's in the ID token and userinfo
-      # We just verify that info exists and can handle nickname/preferred_username
-      aggregate_failures do
-        expect(auth_hash.info).to be_present
-      end
+      expect(callback_auth.info.nickname).to eq("testuser")
     end
   end
 

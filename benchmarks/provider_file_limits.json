@@ -1,0 +1,8 @@
+{
+  "refresh_ns": 1400000,
+  "hit_ns": 205000,
+  "wall_ms": 105,
+  "cpu_ms": 100,
+  "allocated": 34000,
+  "file_bytes": 380
+}

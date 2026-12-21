@@ -2,6 +2,15 @@ require "spec_helper"
 
 RSpec.describe OmniauthOpenidFederation::Jwks::Normalizer do
   describe ".to_jwks_hash" do
+    it "normalizes object fields inside arrays without aliasing the input containers" do
+      extensions = [{enabled: false, extra: nil}]
+      result = described_class.to_jwks_hash([{extensions: extensions}])
+      values = result.fetch("keys").first.fetch("extensions")
+      expect(values).to eq([{"enabled" => false, "extra" => nil}])
+      values.clear
+      expect(extensions.size).to eq(1)
+    end
+
     context "with hash containing keys array" do
       it "normalizes hash with string keys" do
         jwks = {"keys" => [{kty: "RSA", kid: "1"}]}

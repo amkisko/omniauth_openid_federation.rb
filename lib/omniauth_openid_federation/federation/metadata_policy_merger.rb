@@ -1,274 +1,144 @@
+# frozen_string_literal: true
+
 require_relative "../logger"
 require_relative "../errors"
+require_relative "metadata_policy_operators"
 
-# Metadata Policy Merger for OpenID Federation 1.0
-# @see https://openid.net/specs/openid-federation-1_0.html#section-5.1 Section 5.1: Metadata Policy
-#
-# Merges metadata policies from a Trust Chain and applies them to entity metadata.
-# Policies are merged from Trust Anchor down to the immediate issuer, then applied
-# to the leaf entity's metadata.
-#
-# @example Merge and apply metadata policies
-#   merger = MetadataPolicyMerger.new(trust_chain: trust_chain_statements)
-#   effective_metadata = merger.merge_and_apply(leaf_metadata)
 module OmniauthOpenidFederation
   module Federation
-    # Metadata Policy Merger for OpenID Federation 1.0
-    #
-    # Merges metadata policies from Subordinate Statements in a Trust Chain
-    # and applies them to entity metadata.
+    # OpenID Federation 1.0, section 6.1.4. The resolver returns statements leaf first.
     class MetadataPolicyMerger
-      # Initialize merger
-      #
-      # @param trust_chain [Array<EntityStatement, Hash>] Array of entity statements in trust chain
-      #   (from Leaf to Trust Anchor)
+      include MetadataPolicyOperators
+
       def initialize(trust_chain:)
         @trust_chain = trust_chain
-        @merged_policies = nil
       end
 
-      # Merge all metadata policies from the trust chain
-      #
-      # @return [Hash] Merged metadata policies by entity type and parameter
-      # @raise [ValidationError] If policy merging fails due to conflicts
       def merge_policies
-        return @merged_policies if @merged_policies
-
-        @merged_policies = {}
-
-        # Extract policies from Subordinate Statements (skip Entity Configurations)
-        subordinate_statements = @trust_chain.select do |statement|
-          parsed = statement.is_a?(Hash) ? statement : statement.parse
-          parsed[:is_subordinate_statement] || parsed["is_subordinate_statement"]
-        end
-
-        # Merge policies from Trust Anchor down to immediate issuer
-        # (reverse order: Trust Anchor first, then intermediates, then immediate issuer)
-        subordinate_statements.reverse_each do |statement|
-          parsed = statement.is_a?(Hash) ? statement : statement.parse
-          metadata_policy = parsed[:metadata_policy] || parsed["metadata_policy"]
-          next unless metadata_policy
-
-          merge_single_policy(metadata_policy)
-        end
-
-        @merged_policies
+        deep_dup(resolution.first)
       end
 
-      # Apply merged policies to entity metadata
-      #
-      # @param entity_metadata [Hash] Original entity metadata
-      # @return [Hash] Effective metadata after applying policies
-      # @raise [ValidationError] If metadata does not comply with policies
       def apply_policies(entity_metadata)
-        merged = merge_policies
-        effective_metadata = deep_dup(entity_metadata)
-
-        # Apply policies for each entity type
-        merged.each do |entity_type, type_policies|
-          entity_type_metadata = effective_metadata[entity_type.to_sym] || effective_metadata[entity_type.to_s] || {}
-
-          # Apply policies for each metadata parameter
-          type_policies.each do |param_name, param_policy|
-            apply_parameter_policy(entity_type_metadata, param_name, param_policy)
+        policies, overrides = resolution
+        result = deep_dup(entity_metadata)
+        each_name(result) do |name, fields|
+          entity_type = result.key?(name) ? name : name.to_sym
+          raise ValidationError, "Invalid entity metadata" unless fields.is_a?(Hash)
+          if overrides.key?(name)
+            each_name(overrides[name]) do |field, value|
+              fields[field_key(fields, field, entity_type)] = deep_dup(value)
+            end
           end
+          next unless policies[name]
 
-          # Store back to effective metadata
-          effective_metadata[entity_type.to_sym] = entity_type_metadata
+          policies[name].each do |field, rule|
+            apply_parameter_policy(fields, field_key(fields, field, entity_type), rule)
+          end
         end
-
-        # Validate final metadata against policies
-        validate_metadata_compliance(effective_metadata, merged)
-
-        effective_metadata
+        result
       end
 
-      # Merge and apply policies in one step
-      #
-      # @param entity_metadata [Hash] Original entity metadata
-      # @return [Hash] Effective metadata after applying policies
-      # @raise [ValidationError] If merging or application fails
       def merge_and_apply(entity_metadata)
         apply_policies(entity_metadata)
       end
 
       private
 
-      def merge_single_policy(metadata_policy)
-        metadata_policy.each do |entity_type, type_policies|
-          entity_type_str = entity_type.to_s
-          @merged_policies[entity_type_str] ||= {}
-
-          type_policies.each do |param_name, param_policy|
-            param_name_str = param_name.to_s
-            existing_policy = @merged_policies[entity_type_str][param_name_str]
-
-            @merged_policies[entity_type_str][param_name_str] = if existing_policy
-              merge_parameter_policies(
-                existing_policy,
-                param_policy
-              )
-            else
-              normalize_keys_to_strings(deep_dup(param_policy))
-            end
-          end
-        end
+      def resolution
+        @resolution ||= resolve_policies
       end
 
-      def merge_parameter_policies(existing_policy, new_policy)
-        merged = deep_dup(existing_policy)
-        # Normalize merged to use string keys for consistency
-        merged = normalize_keys_to_strings(merged)
-
-        new_policy.each do |operator, value|
-          operator_str = operator.to_s
-
-          case operator_str
-          when "value"
-            # value operator: values must be equal, or this is an error
-            if merged["value"] && merged["value"] != value
-              raise ValidationError, "Conflicting 'value' operators in metadata policy: #{merged["value"]} vs #{value}"
-            end
-            merged["value"] = value
-
-          when "add"
-            # add operator: union of values
-            existing_add = merged["add"] || []
-            new_add = value.is_a?(Array) ? value : [value]
-            merged["add"] = (existing_add + new_add).uniq
-
-          when "one_of"
-            # one_of operator: intersection of values
-            existing_one_of = merged["one_of"] || []
-            new_one_of = value.is_a?(Array) ? value : [value]
-            intersection = existing_one_of & new_one_of
-            if intersection.empty? && !existing_one_of.empty? && !new_one_of.empty?
-              raise ValidationError, "Conflicting 'one_of' operators: no intersection between #{existing_one_of} and #{new_one_of}"
-            end
-            merged["one_of"] = intersection.empty? ? new_one_of : intersection
-
-          when "subset_of"
-            # subset_of operator: intersection of values
-            existing_subset = merged["subset_of"] || []
-            new_subset = value.is_a?(Array) ? value : [value]
-            intersection = existing_subset & new_subset
-            merged["subset_of"] = intersection.empty? ? new_subset : intersection
-
-          when "default"
-            # default operator: values must be equal
-            if merged["default"] && merged["default"] != value
-              raise ValidationError, "Conflicting 'default' operators in metadata policy: #{merged["default"]} vs #{value}"
-            end
-            merged["default"] = value
-
-          when "superset_of", "essential"
-            # These operators are preserved as-is (validation only, no merging needed)
-            merged[operator_str] = value
-
-          else
-            # Unknown operator - preserve it
-            OmniauthOpenidFederation::Logger.warn("[MetadataPolicyMerger] Unknown operator: #{operator_str}")
-            merged[operator_str] = value
+      def field_key(fields, field, entity_type)
+        symbol = field.to_sym
+        if fields.key?(field)
+          if fields.key?(symbol) && fields.each_key.any? { |key| key == symbol }
+            raise ValidationError, "Duplicate metadata field"
           end
-        end
-
-        merged
-      end
-
-      def apply_parameter_policy(metadata, param_name, policy)
-        param_value = metadata[param_name.to_sym] || metadata[param_name.to_s]
-
-        # Apply operators in order: value -> add -> default -> one_of/subset_of/superset_of
-        if policy.key?("value")
-          # value operator: set to specific value (or remove if null)
-          if policy["value"].nil?
-            metadata.delete(param_name.to_sym)
-            metadata.delete(param_name.to_s)
-            param_value = nil
-          else
-            metadata[param_name.to_sym] = policy["value"]
-            param_value = policy["value"]
-          end
-        end
-
-        if policy["add"] && param_value.is_a?(Array)
-          # add operator: add values to array
-          add_values = policy["add"]
-          param_value = (param_value + add_values).uniq
-          metadata[param_name.to_sym] = param_value
-        end
-
-        if policy["default"] && (param_value.nil? || (param_value.is_a?(Array) && param_value.empty?))
-          # default operator: set default if absent
-          metadata[param_name.to_sym] = policy["default"]
-          param_value = policy["default"]
-        end
-
-        # Validation operators (check but don't modify)
-        if policy["one_of"] && param_value
-          unless policy["one_of"].include?(param_value)
-            raise ValidationError, "Metadata parameter '#{param_name}' value '#{param_value}' is not in one_of list: #{policy["one_of"]}"
-          end
-        end
-
-        if policy["subset_of"] && param_value.is_a?(Array)
-          subset = param_value & policy["subset_of"]
-          if subset != param_value
-            raise ValidationError, "Metadata parameter '#{param_name}' values are not a subset of allowed values: #{policy["subset_of"]}"
-          end
-          # subset_of also modifies: set to intersection
-          metadata[param_name.to_sym] = subset
-        end
-
-        if policy["superset_of"] && param_value.is_a?(Array)
-          unless (policy["superset_of"] - param_value).empty?
-            raise ValidationError, "Metadata parameter '#{param_name}' does not contain all required values: #{policy["superset_of"]}"
-          end
-        end
-
-        if policy["essential"] && param_value.nil?
-          raise ValidationError, "Metadata parameter '#{param_name}' is marked as essential but is absent"
-        end
-      end
-
-      def validate_metadata_compliance(effective_metadata, merged_policies)
-        merged_policies.each do |entity_type, type_policies|
-          entity_type_metadata = effective_metadata[entity_type.to_sym] || effective_metadata[entity_type.to_s] || {}
-
-          type_policies.each do |param_name, param_policy|
-            param_value = entity_type_metadata[param_name.to_sym] || entity_type_metadata[param_name.to_s]
-
-            # Final validation checks
-            if param_policy["essential"] && param_value.nil?
-              raise ValidationError, "Essential metadata parameter '#{param_name}' for entity type '#{entity_type}' is missing"
-            end
-          end
-        end
-      end
-
-      def deep_dup(obj)
-        case obj
-        when Hash
-          obj.each_with_object({}) do |(k, v), h|
-            h[k] = deep_dup(v)
-          end
-        when Array
-          obj.map { |e| deep_dup(e) }
+          field
+        elsif fields.key?(symbol) || entity_type.is_a?(Symbol)
+          symbol
         else
-          obj
+          field
         end
       end
 
-      def normalize_keys_to_strings(obj)
-        case obj
-        when Hash
-          obj.each_with_object({}) do |(k, v), h|
-            h[k.to_s] = normalize_keys_to_strings(v)
+      def resolve_policies
+        statements = @trust_chain.filter_map do |statement|
+          parsed = statement.is_a?(Hash) ? statement : statement.parse
+          next unless parsed[:is_subordinate_statement] || parsed["is_subordinate_statement"]
+
+          next statement.decode_payload unless statement.is_a?(Hash)
+
+          # EntityStatement#parse includes nil placeholders for omitted optional claims.
+          statement.key?(:is_subordinate_statement) ? statement.compact : statement
+        end
+
+        statements.each do |statement|
+          next unless statement.key?(:metadata_policy_crit) || statement.key?("metadata_policy_crit")
+          critical = statement.fetch(:metadata_policy_crit) { statement["metadata_policy_crit"] }
+          unless critical.is_a?(Array) && (critical - OPERATORS).empty?
+            raise ValidationError, "Unsupported critical metadata policy operator"
           end
+        end
+
+        merged = {}
+        statements.reverse_each do |statement|
+          policy = statement.fetch(:metadata_policy) { statement.fetch("metadata_policy", {}) }
+          each_name(policy) do |entity, fields|
+            existing = merged[entity] ||= {}
+            each_name(fields) do |field, rule|
+              existing[field] = merge_rule(existing[field], rule)
+            end
+          end
+        end
+        [deep_dup(merged), immediate_overrides(statements.first || {})]
+      end
+
+      def immediate_overrides(statement)
+        metadata = statement.fetch(:metadata) { statement.fetch("metadata", {}) }
+        overrides = {}
+        each_name(metadata) do |name, fields|
+          raise ValidationError, "Invalid metadata override" unless fields.is_a?(Hash)
+          overrides[name] = deep_dup(fields)
+        end
+        overrides
+      end
+
+      def each_name(object)
+        raise ValidationError, "Expected metadata object" unless object.is_a?(Hash)
+        object.each do |key, value|
+          if key.is_a?(Symbol) && object.key?(key.name)
+            raise ValidationError, "Duplicate metadata name"
+          end
+          yield key.to_s, value
+        end
+      end
+
+      def merge_rule(existing, rule)
+        raise ValidationError, "Expected parameter policy object" unless rule.is_a?(Hash)
+        normalized = rule.transform_keys(&:to_s)
+        raise ValidationError, "Duplicate operator" unless normalized.size == rule.size
+        normalized.each { |operator, value| validate_operator(operator, value) }
+        validate_combination(normalized)
+        return normalized unless existing
+
+        existing.merge!(normalized) do |operator, left, right|
+          merge_operator(operator, left, right)
+        end
+        validate_combination(existing)
+        existing
+      end
+
+      def deep_dup(value)
+        case value
+        when Hash
+          value.transform_values { |item| deep_dup(item) }
         when Array
-          obj.map { |e| normalize_keys_to_strings(e) }
+          value.map { |item| deep_dup(item) }
+        when String
+          value.dup
         else
-          obj
+          value
         end
       end
     end

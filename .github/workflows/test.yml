@@ -27,6 +27,20 @@ jobs:
       - name: Run lint
         run: make lint
 
+      - name: Check generated properties and rate limit invariants
+        run: make properties
+
+      - name: Run focused mutation tests
+        run: make mutate
+
+      - name: Save mutation reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: polyrun-mutations
+          path: tmp/mutation-*.json
+          if-no-files-found: ignore
+
   test:
     runs-on: ubuntu-latest
 

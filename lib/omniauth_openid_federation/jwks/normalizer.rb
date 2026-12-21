@@ -43,9 +43,19 @@ module OmniauthOpenidFederation
         }
       end
 
-      def self.stringify_hash_keys(hash)
-        hash.each_with_object({}) do |(key, value), result|
-          result[key.to_s] = value.is_a?(Hash) ? stringify_hash_keys(value) : value
+      def self.stringify_hash_keys(value)
+        case value
+        when Hash
+          result = {}
+          value.each_pair do |key, item|
+            name = key.is_a?(Symbol) ? key.name : key.to_s
+            result[name] = stringify_hash_keys(item)
+          end
+          result
+        when Array
+          value.map { |item| stringify_hash_keys(item) }
+        else
+          value
         end
       end
 

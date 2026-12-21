@@ -1,0 +1,7 @@
+{
+  "merge_ns": 27000,
+  "apply_ns": 6000,
+  "wall_ms": 60,
+  "cpu_ms": 60,
+  "allocated": 240000
+}
