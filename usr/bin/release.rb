@@ -22,15 +22,13 @@ abort "Choose --build-only or --artifacts" if release_build_only && release_arti
 abort "--record-metrics requires --build-only" if release_record_metrics && !release_build_only
 
 if release_build_only
-  # rubocop:disable ThreadSafety/DirChdir -- release measurement must run from the repository root
-  Dir.chdir(File.expand_path("../..", __dir__)) do
-    specification = ReleaseArtifacts.specification
-    artifacts = ReleaseMetrics.run(specification.name, specification.version.to_s, record: release_record_metrics) do
-      ReleaseArtifacts.build(release_output_directory, specification.version.to_s)
-    end
-    artifacts.each { |artifact| puts "#{artifact[:sha]}  #{artifact[:path]}" }
+  root = File.expand_path("../..", __dir__)
+  abort "Run the release script from the repository root" unless File.realpath(Dir.pwd) == File.realpath(root)
+  specification = ReleaseArtifacts.specification
+  artifacts = ReleaseMetrics.run(specification.name, specification.version.to_s, record: release_record_metrics) do
+    ReleaseArtifacts.build(release_output_directory, specification.version.to_s)
   end
-  # rubocop:enable ThreadSafety/DirChdir
+  artifacts.each { |artifact| puts "#{artifact[:sha]}  #{artifact[:path]}" }
   exit 0
 end
 

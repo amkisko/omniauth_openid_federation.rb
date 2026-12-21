@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "kind": "gem_size",
+  "name": "omniauth_openid_federation",
+  "version": "2.4.0",
+  "context": {
+    "repository": "amkisko/omniauth_openid_federation.rb",
+    "workflow": "local",
+    "job": "release",
+    "step": "measure gems",
+    "run": "2026-12-21T10:48:35.975144Z",
+    "runner": "arm64-darwin24",
+    "ruby": "4.0.10",
+    "rubygems": "4.0.20",
+    "started_at": "2026-12-21T10:48:35.975144Z",
+    "finished_at": "2026-12-21T10:48:36.022226Z"
+  },
+  "build": null,
+  "platforms": {
+    "ruby": {
+      "bytes": 116224,
+      "sha256": "01f2968c8ac54c54b86ab35ae78854ac27bad1e7a729a0fe0ba0bcfe7bee8ec3",
+      "payload_bytes": 531110,
+      "files": 85,
+      "binary_files": 0,
+      "lines": 13195,
+      "words": 59774,
+      "unique_words": 1969,
+      "frequencies": {
+        "entity": 1675,
+        "end": 1480,
+        "jwks": 1417,
+        "key": 1302,
+        "statement": 1270,
+        "if": 869,
+        "to": 741,
+        "omniauthopenidfederation": 702,
+        "path": 688,
+        "metadata": 668,
+        "uri": 614,
+        "def": 607,
+        "nil": 605,
+        "string": 586,
+        "error": 573
+      }
+    }
+  }
+}

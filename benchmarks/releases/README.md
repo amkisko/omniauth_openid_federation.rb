@@ -14,6 +14,32 @@ Omit `--record-metrics` for an ordinary build or a CI check. Both modes print th
 
 A second recording of identical archives keeps the original sample. If an unpublished candidate changes, inspect the difference, move its old JSON outside the history directory and record again. Never replace a published version's record. Keep the history and limits in version control.
 
+## Record a published earlier version
+
+Measure the archive that was published. A rebuild of an older tag can change the bytes and SHA-256. Fetch that gem, confirm its name, version and platform, then record the measurement with no build time:
+
+```sh
+mkdir -p tmp/previous
+(cd tmp/previous && gem fetch omniauth_openid_federation -v 2.4.0)
+```
+
+Record the fetched archive from the repository root:
+
+```sh
+ruby -e '
+require "digest"
+require "rubygems/package"
+require_relative "usr/lib/release_metrics"
+path = "tmp/previous/omniauth_openid_federation-2.4.0.gem"
+spec = Gem::Package.new(path).spec
+abort "unexpected gem" unless spec.name == "omniauth_openid_federation" && spec.version.to_s == "2.4.0" && spec.platform.to_s == "ruby"
+sha = Digest::SHA256.file(path).hexdigest
+ReleaseMetrics.run(spec.name, "2.4.0", record: true, reused: true) { [{platform: "ruby", path: path, sha: sha}] }
+'
+```
+
+The comparison then uses that file as the baseline for a later candidate.
+
 ## Read the comparison
 
 The comparison uses the greatest recorded version below the candidate according to `Gem::Version`. The current version cannot serve as its own baseline.
