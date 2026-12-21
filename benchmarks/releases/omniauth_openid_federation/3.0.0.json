@@ -8,23 +8,23 @@
     "workflow": "local",
     "job": "release",
     "step": "measure gems",
-    "run": "2026-12-21T10:29:03.416671Z",
+    "run": "2026-12-21T10:50:47.677411Z",
     "runner": "arm64-darwin24",
-    "ruby": "4.0.2",
-    "rubygems": "4.0.6",
-    "started_at": "2026-12-21T10:29:03.416671Z",
-    "finished_at": "2026-12-21T10:29:03.438839Z"
+    "ruby": "4.0.10",
+    "rubygems": "4.0.20",
+    "started_at": "2026-12-21T10:50:47.677411Z",
+    "finished_at": "2026-12-21T10:50:47.699499Z"
   },
   "build": {
     "kind": "build_time",
-    "started_at": "2026-12-21T10:29:03.334679Z",
-    "finished_at": "2026-12-21T10:29:03.416665Z",
-    "wall_seconds": 0.081981
+    "started_at": "2026-12-21T10:50:47.605626Z",
+    "finished_at": "2026-12-21T10:50:47.677405Z",
+    "wall_seconds": 0.071772
   },
   "platforms": {
     "ruby": {
       "bytes": 121344,
-      "sha256": "a4bf36dcd89398bcaf5196a9b222ed3654e84d2beebb2580472295e39ad0952b",
+      "sha256": "47f03f1f433c1cba134142b3f0978ba92b6e8f60f86e528e429c5bb1c07fe551",
       "payload_bytes": 543515,
       "files": 88,
       "binary_files": 0,
