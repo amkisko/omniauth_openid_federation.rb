@@ -1,7 +1,10 @@
-.PHONY: release lint test properties mutate spec-quality audit integration-test clean bench bench-provider-refresh bench-key-pair bench-provider-keys bench-metadata-policy bench-cooker
+.PHONY: release release-build lint test properties mutate spec-quality audit integration-test clean bench bench-provider-refresh bench-key-pair bench-provider-keys bench-metadata-policy bench-cooker
 
 release:
 	ruby usr/bin/release.rb
+
+release-build:
+	ruby usr/bin/release.rb --build-only
 
 lint:
 	bundle exec rubocop

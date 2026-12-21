@@ -1,0 +1,6 @@
+{
+  "omniauth_openid_federation": {
+    "max_bytes": 133478,
+    "max_growth_percent": 10
+  }
+}

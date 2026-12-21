@@ -6,6 +6,23 @@ RSpec.describe ReleaseVersionCheck do
   def bootstrap(fail_git_push: false)
     <<~RUBY
       require_relative "usr/lib/release_version_check"
+      require_relative "usr/lib/release_artifacts"
+      require_relative "usr/lib/release_metrics"
+      module ReleaseMetrics
+        def self.run(*, **)
+          puts "Reviewed release metrics"
+          yield
+        end
+      end
+      module ReleaseArtifacts
+        def self.build(_directory, version)
+          [{platform: "ruby", path: "measured-" + version + ".gem", sha: "ruby-digest"}]
+        end
+
+        def self.read(_directory, version)
+          build(_directory, version)
+        end
+      end
       module ReleaseVersionCheck
         def self.warn_if_already_released(**); end
       end

@@ -27,6 +27,10 @@ jobs:
       - name: Run lint
         run: make lint
 
+      - name: Check release gem sizes
+        run: ruby usr/bin/release.rb --build-only --output "$RUNNER_TEMP/release"
+
+
       - name: Check generated properties and rate limit invariants
         run: make properties
 

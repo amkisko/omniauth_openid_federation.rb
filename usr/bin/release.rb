@@ -3,6 +3,37 @@
 require "fileutils"
 require_relative "../lib/release_version_check"
 
+require "optparse"
+require_relative "../lib/release_artifacts"
+require_relative "../lib/release_metrics"
+
+release_output_directory = "tmp/release"
+release_build_only = false
+release_record_metrics = false
+release_artifact_directory = nil
+OptionParser.new do |options|
+  options.on("--build-only", "Build the release gem locally") { release_build_only = true }
+  options.on("--record-metrics", "Save version metrics with --build-only") { release_record_metrics = true }
+  options.on("--output DIR", "Directory for the built gem") { |value| release_output_directory = File.expand_path(value) }
+  options.on("--artifacts DIR", "Publish a previously built gem") { |value| release_artifact_directory = File.expand_path(value) }
+end.parse!
+abort "Unexpected release arguments: #{ARGV.join(" ")}" unless ARGV.empty?
+abort "Choose --build-only or --artifacts" if release_build_only && release_artifact_directory
+abort "--record-metrics requires --build-only" if release_record_metrics && !release_build_only
+
+if release_build_only
+  # rubocop:disable ThreadSafety/DirChdir -- release measurement must run from the repository root
+  Dir.chdir(File.expand_path("../..", __dir__)) do
+    specification = ReleaseArtifacts.specification
+    artifacts = ReleaseMetrics.run(specification.name, specification.version.to_s, record: release_record_metrics) do
+      ReleaseArtifacts.build(release_output_directory, specification.version.to_s)
+    end
+    artifacts.each { |artifact| puts "#{artifact[:sha]}  #{artifact[:path]}" }
+  end
+  # rubocop:enable ThreadSafety/DirChdir
+  exit 0
+end
+
 def execute_command(command, allow_failure: false)
   green = "\033[0;32m"
   red = "\033[1;31m"
@@ -48,7 +79,14 @@ ReleaseVersionCheck.require_changelog_version!(version: version)
 changelog_notes = ReleaseVersionCheck.require_changelog_notes!(version: version)
 ReleaseVersionCheck.warn_if_already_released(version: version, package_name: gem_name, registry: :rubygems)
 
-execute_command("gem build #{gem_name}.gemspec")
+artifacts = ReleaseMetrics.run(gem_name, version, publish: true, reused: !release_artifact_directory.nil?) do
+  if release_artifact_directory
+    ReleaseArtifacts.read(release_artifact_directory, version)
+  else
+    ReleaseArtifacts.build(release_output_directory, version)
+  end
+end
+gem_file = artifacts.fetch(0).fetch(:path)
 
 puts "Ready to release #{gem_file} #{version}"
 print "Continue? [Y/n] "
